@@ -28,9 +28,6 @@ jobs:
       - name: Uygulamayı derle (tsc + vite)
         run: bun run build
 
-        shell: bash
-        run: |
-
       - name: Windows portable exe paketle
         run: npx electron-builder --win portable --publish never
 
