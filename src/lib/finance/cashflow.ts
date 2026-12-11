@@ -99,20 +99,25 @@ export function buildCashflowProjection(
   // Bugün içindeki nakit işlemleri (bugüne kadar girilmiş olanlar)
   let todayIncome = 0;
   let todayExpense = 0;
+  const isTry = (currency?: string) => (currency ?? "TRY") === "TRY";
   for (const tx of data.transactions) {
+    if (!isTry(tx.currency)) continue; // projeksiyon ₺ cinsindendir
     if (tx.date !== todayIso) continue;
     if (tx.type === "gelir") todayIncome += tx.amount;
     else todayExpense += tx.amount;
   }
 
   // Başlangıç: mevcut kasa − bugünün hareketleri (gün başındaki bakiye)
-  const currentCash = data.accounts.reduce((sum, a) => sum + a.balance, 0);
+  const currentCash = data.accounts
+    .filter((a) => isTry(a.currency))
+    .reduce((sum, a) => sum + a.balance, 0);
   const dayStart = round2(currentCash - todayIncome + todayExpense);
 
   // Planlı ödemeleri tarihe göre grupla (kalan tutarlar)
   const outflowByDay = new Map<string, number>();
   let totalOutgoing = 0;
   for (const payment of data.upcomingPayments) {
+    if (!isTry(payment.currency)) continue;
     const remaining = round2(payment.amount - (payment.paidAmount ?? 0));
     if (remaining <= 0) continue;
     const day = payment.dueDate < todayIso ? todayIso : payment.dueDate;
@@ -123,6 +128,7 @@ export function buildCashflowProjection(
   // Tekrarlı işlemler (aylık kira vb.) — her tekrar tarihinde tekrar uygulanır
   const recurringIncomeByDay = new Map<string, number>();
   for (const tx of data.transactions) {
+    if (!isTry(tx.currency)) continue;
     if (tx.type !== "gelir") continue;
     if (!tx.description) continue;
     const recurring = (tx as { recurringType?: RecurringType }).recurringType;
@@ -148,6 +154,7 @@ export function buildCashflowProjection(
   let windowIncome = 0;
   let windowDays = 0;
   for (const tx of data.transactions) {
+    if (!isTry(tx.currency)) continue;
     if (tx.type !== "gelir") continue;
     if (tx.date >= cutoff && tx.date < todayIso) windowIncome += tx.amount;
   }

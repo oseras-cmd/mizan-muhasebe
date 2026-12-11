@@ -1,11 +1,14 @@
 import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
 import {
+  addAccount,
   addProduct,
+  clearFinanceData,
+  deleteAccount,
   deleteProduct,
   exportFinanceData,
   importFinanceData,
-  resetFinanceData,
+  updateAccount,
   useFinanceData,
 } from "@/lib/finance/store";
 import {
@@ -25,19 +28,30 @@ import {
   retryMigration,
   type DocStorageInfo,
 } from "@/lib/finance/documentStorage";
-import { todayIso } from "@/lib/finance/format";
+import { formatCurrency, todayIso } from "@/lib/finance/format";
 import {
   checkForUpdates,
   type UpdateInfo,
   openUpdateDownload,
 } from "@/lib/finance/updater";
 import { getPromptEk, setPromptEk } from "@/lib/finance/docReader";
+import { FormattedInput } from "@/components/FormattedInput";
+import type { Account, AccountCurrency, AccountType } from "@/lib/finance/types";
+import {
+  clearCloudConfig,
+  downloadCloudBackup,
+  getCloudConfig,
+  saveCloudConfig,
+  testCloudToken,
+  uploadCloudBackup,
+} from "@/lib/finance/cloudBackup";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { setTheme as setAppTheme } from "@/lib/finance/theme";
 import {
   CheckCircle2,
   Clock,
+  Cloud,
   Database,
   Download,
   HardDrive,
@@ -52,6 +66,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  Wallet,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -75,6 +90,18 @@ export default function Ayarlar() {
   const [migrating, setMigrating] = useState(false);
   const [confirmingBackupDelete, setConfirmingBackupDelete] = useState(false);
   const [aiPromptEk, setAiPromptEk] = useState(() => getPromptEk());
+
+  // Hesap yönetimi
+  const [accName, setAccName] = useState("");
+  const [accType, setAccType] = useState<AccountType>("banka");
+  const [accCurrency, setAccCurrency] = useState<AccountCurrency>("TRY");
+  const [accBalance, setAccBalance] = useState(0);
+  const [editingAccId, setEditingAccId] = useState<string | null>(null);
+
+  // Bulut yedeği (GitHub Gist)
+  const [cloudConfigState, setCloudConfigState] = useState(() => getCloudConfig());
+  const [cloudToken, setCloudToken] = useState(() => getCloudConfig()?.token ?? "");
+  const [cloudBusy, setCloudBusy] = useState(false);
 
   const handleSaveAiPrompt = () => {
     setPromptEk(aiPromptEk);
@@ -134,9 +161,108 @@ export default function Ayarlar() {
   };
 
   const handleReset = () => {
-    resetFinanceData();
+    clearFinanceData();
     setConfirmingReset(false);
-    toast.success("Varsayılan verilere dönüldü.");
+    toast.success("Tüm kayıtlar silindi — boş veriye dönüldü.");
+  };
+
+  const resetAccountForm = () => {
+    setAccName("");
+    setAccType("banka");
+    setAccCurrency("TRY");
+    setAccBalance(0);
+    setEditingAccId(null);
+  };
+
+  const handleSaveAccount = () => {
+    if (!accName.trim()) {
+      toast.error("Hesap adı zorunludur.");
+      return;
+    }
+    if (editingAccId) {
+      updateAccount(editingAccId, {
+        name: accName,
+        type: accType,
+        balance: accBalance,
+        currency: accCurrency,
+      });
+      toast.success("Hesap güncellendi.");
+    } else {
+      addAccount({ name: accName, type: accType, balance: accBalance, currency: accCurrency });
+      toast.success("Hesap eklendi.");
+    }
+    resetAccountForm();
+  };
+
+  const handleEditAccount = (account: Account) => {
+    setEditingAccId(account.id);
+    setAccName(account.name);
+    setAccType(account.type);
+    setAccCurrency(account.currency ?? "TRY");
+    setAccBalance(account.balance);
+  };
+
+  const handleDeleteAccount = (id: string) => {
+    if (!window.confirm("Hesap ve ona bağlı işlemler silinsin mi?")) return;
+    deleteAccount(id);
+    if (editingAccId === id) resetAccountForm();
+    toast.success("Hesap silindi.");
+  };
+
+  const handleCloudConnect = async () => {
+    const token = cloudToken.trim();
+    if (!token) {
+      toast.error("GitHub erişim belirtecini girin.");
+      return;
+    }
+    setCloudBusy(true);
+    try {
+      const login = await testCloudToken(token);
+      saveCloudConfig({ token, gistId: getCloudConfig()?.gistId });
+      await uploadCloudBackup(await exportFinanceData());
+      setCloudConfigState(getCloudConfig());
+      toast.success(`Bağlandı (${login}) — yedek buluta yüklendi.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Bulut bağlantısı kurulamadı.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudUpload = async () => {
+    setCloudBusy(true);
+    try {
+      await uploadCloudBackup(await exportFinanceData());
+      setCloudConfigState(getCloudConfig());
+      toast.success("Yedek buluta yüklendi.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Yedek yüklenemedi.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudDownload = async () => {
+    setCloudBusy(true);
+    try {
+      const raw = await downloadCloudBackup();
+      if (importFinanceData(raw)) {
+        toast.success("Bulut yedeği geri yüklendi.");
+      } else {
+        toast.error("Bulut yedeği geçersiz.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Yedek indirilemedi.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudDisconnect = () => {
+    clearCloudConfig();
+    setCloudConfigState(null);
+    setCloudToken("");
+    toast.success("Bulut bağlantısı kaldırıldı.");
   };
 
   const handleCreateBackup = async () => {
@@ -272,7 +398,7 @@ export default function Ayarlar() {
   };
 
   return (
-    <div className="min-h-screen bg-background pl-64 text-foreground">
+    <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
 
       <main className="mx-auto max-w-3xl px-6 pb-20 pt-10">
@@ -285,8 +411,8 @@ export default function Ayarlar() {
             Ayarlar
           </h1>
           <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
-            Verilerinizi yedekleyin, geri yükleyin veya varsayılan örnek
-            verilere dönün.
+            Hesaplarınızı yönetin, verilerinizi yedekleyin veya tüm kayıtları
+            silin.
           </p>
         </div>
 
@@ -334,6 +460,191 @@ export default function Ayarlar() {
             <span className="font-mono text-xs font-medium tabular-nums text-foreground">
               {formatBytes(dataSize)}
             </span>
+          </div>
+        </section>
+
+        {/* Hesaplar */}
+        <section className="mt-6 rounded-lg border bg-card">
+          <header className="flex items-center gap-3 border-b border-border/70 px-5 py-4">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
+              <Wallet className="size-4 text-muted-foreground" />
+            </div>
+            <div className="flex-1">
+              <h2 className="text-sm font-semibold text-foreground">Hesaplar</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Kasa ve banka hesaplarını ekleyin, düzeltin veya silin
+              </p>
+            </div>
+          </header>
+
+          <div className="grid gap-3 border-b border-border/70 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
+            <input
+              type="text"
+              placeholder="Hesap adı"
+              className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+              value={accName}
+              onChange={(e) => setAccName(e.target.value)}
+            />
+            <select
+              className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+              value={accType}
+              onChange={(e) => setAccType(e.target.value as AccountType)}
+            >
+              <option value="banka">Banka</option>
+              <option value="kasa">Kasa</option>
+            </select>
+            <select
+              className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+              value={accCurrency}
+              onChange={(e) => setAccCurrency(e.target.value as AccountCurrency)}
+            >
+              <option value="TRY">Türk Lirası (₺)</option>
+              <option value="USD">Amerikan Doları ($)</option>
+              <option value="EUR">Euro (€)</option>
+            </select>
+            <FormattedInput placeholder="Bakiye" value={accBalance} onChange={setAccBalance} />
+            <div className="flex gap-2 sm:col-span-2 lg:col-span-4">
+              <Button type="button" size="sm" onClick={handleSaveAccount}>
+                {editingAccId ? "Değişikliği Kaydet" : "Hesap Ekle"}
+              </Button>
+              {editingAccId && (
+                <Button type="button" variant="ghost" size="sm" onClick={resetAccountForm}>
+                  İptal
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {data.accounts.length === 0 ? (
+            <p className="px-5 py-6 text-center text-xs text-muted-foreground">
+              Henüz hesap yok — ilk hesabınızı ekleyin.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border/70">
+              {data.accounts.map((account) => (
+                <li key={account.id} className="flex items-center justify-between gap-3 px-5 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-foreground">
+                      {account.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {account.type === "banka" ? "Banka" : "Kasa"} · {account.currency ?? "TRY"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sm tabular-nums text-foreground">
+                      {formatCurrency(account.balance, account.currency ?? "TRY")}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                      title="Hesabı düzelt"
+                      onClick={() => handleEditAccount(account)}
+                    >
+                      Düzelt
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-destructive"
+                      title="Hesabı sil"
+                      onClick={() => handleDeleteAccount(account.id)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Bulut yedeği */}
+        <section className="mt-6 rounded-lg border bg-card">
+          <header className="flex items-center gap-3 border-b border-border/70 px-5 py-4">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
+              <Cloud className="size-4 text-muted-foreground" />
+            </div>
+            <div className="flex-1">
+              <h2 className="text-sm font-semibold text-foreground">Bulut Yedeği</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Özel GitHub Gist üzerinde yedek — başka cihazdan geri yükleyin
+              </p>
+            </div>
+          </header>
+
+          <div className="space-y-4 px-5 py-4 sm:px-6">
+            <div className="space-y-1.5">
+              <label htmlFor="cloud-token" className="text-xs font-medium text-muted-foreground">
+                GitHub erişim belirteci (yalnızca <code>gist</code> yetkisi)
+              </label>
+              <input
+                id="cloud-token"
+                type="password"
+                autoComplete="off"
+                placeholder="ghp_…"
+                className="w-full rounded-md border border-border/70 bg-background px-3 py-2 font-mono text-sm"
+                value={cloudToken}
+                onChange={(e) => setCloudToken(e.target.value)}
+              />
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Belirteç bu tarayıcıda saklanır ve yalnızca api.github.com'a gönderilir.{" "}
+                <a
+                  href="https://github.com/settings/tokens/new?scopes=gist&description=Mizan%20bulut%20yede%C4%9Fi"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-2 hover:text-foreground"
+                >
+                  Belirteç oluştur
+                </a>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" onClick={() => void handleCloudConnect()} disabled={cloudBusy}>
+                {cloudBusy ? "İşleniyor…" : "Bağlan ve Yükle"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCloudUpload()}
+                disabled={cloudBusy || !cloudConfigState}
+              >
+                Yedeği Güncelle
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCloudDownload()}
+                disabled={cloudBusy || !cloudConfigState}
+              >
+                Buluttan Geri Yükle
+              </Button>
+              {cloudConfigState && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-destructive hover:text-destructive"
+                  onClick={handleCloudDisconnect}
+                  disabled={cloudBusy}
+                >
+                  Bağlantıyı Kaldır
+                </Button>
+              )}
+            </div>
+
+            <p className="text-[11px] text-muted-foreground">
+              {cloudConfigState?.lastSyncAt
+                ? `Son yükleme: ${new Date(cloudConfigState.lastSyncAt).toLocaleString("tr-TR")}${cloudConfigState.lastSize ? ` · ${formatBytes(cloudConfigState.lastSize)}` : ""}`
+                : "Henüz bulut yedeği yüklenmedi."}
+              {cloudConfigState?.gistId ? ` · Gist: ${cloudConfigState.gistId}` : ""}
+            </p>
           </div>
         </section>
 
@@ -844,10 +1155,10 @@ export default function Ayarlar() {
         <section className="mt-6 rounded-lg border bg-card">
           <header className="border-b border-border/70 px-5 py-4">
             <h2 className="text-sm font-semibold text-foreground">
-              Varsayılan Veriye Dön
+              Tüm Verileri Sil
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Tüm kayıtlar silinir ve örnek veriler yeniden yüklenir
+              Tüm kayıtlar silinir ve uygulama boş veriyle açılır
             </p>
           </header>
           <div className="flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
@@ -863,7 +1174,7 @@ export default function Ayarlar() {
                   className="text-destructive hover:text-destructive"
                   onClick={handleReset}
                 >
-                  Evet, sıfırla
+                  Evet, sil
                 </Button>
                 <Button
                   type="button"

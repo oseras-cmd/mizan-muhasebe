@@ -1,6 +1,7 @@
 import { formatDate, formatWeekRange, formatWeekday } from "./format";
 import type {
   Account,
+  AccountCurrency,
   Contact,
   FinanceData,
   Invoice,
@@ -40,6 +41,7 @@ export function buildMonthlySeries(
     byDay.set(day, point);
   }
   for (const tx of data.transactions) {
+    if (!isTry(tx)) continue; // grafikler ₺ cinsindendir
     const date = parseIso(tx.date);
     if (monthKeyOf(date) !== key) continue;
     const point = byDay.get(date.getDate());
@@ -60,6 +62,7 @@ export function monthTotals(data: FinanceData, now = new Date()): MonthTotals {
   let income = 0;
   let expense = 0;
   for (const tx of data.transactions) {
+    if (!isTry(tx)) continue; // toplamlar ₺ cinsindendir
     if (monthKeyOf(parseIso(tx.date)) !== key) continue;
     if (tx.type === "gelir") income += tx.amount;
     else expense += tx.amount;
@@ -68,7 +71,32 @@ export function monthTotals(data: FinanceData, now = new Date()): MonthTotals {
 }
 
 export function totalCash(data: FinanceData): number {
-  return data.accounts.reduce((sum, account) => sum + account.balance, 0);
+  return cashTotals(data)
+    .filter((item) => item.currency === "TRY")
+    .reduce((sum, item) => sum + item.total, 0);
+}
+
+/** Kasa ve banka bakiyelerini para birimine göre ayrı toplar (karışık toplam yapmaz). */
+export function cashTotals(
+  data: FinanceData,
+): { currency: AccountCurrency; total: number }[] {
+  const map = new Map<AccountCurrency, number>();
+  for (const account of data.accounts) {
+    const currency = account.currency ?? "TRY";
+    map.set(currency, (map.get(currency) ?? 0) + account.balance);
+  }
+  return [...map.entries()]
+    .map(([currency, total]) => ({ currency, total }))
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
+/** TL dışı işlem kaydı var mı? (rapor uyarısı için) */
+export function hasForeignTransactions(data: FinanceData): boolean {
+  return data.transactions.some((tx) => (tx.currency ?? "TRY") !== "TRY");
+}
+
+function isTry(tx: Transaction): boolean {
+  return (tx.currency ?? "TRY") === "TRY";
 }
 
 export function recentTransactions(
@@ -241,6 +269,7 @@ export function monthTotalsByKey(
   let income = 0;
   let expense = 0;
   for (const tx of data.transactions) {
+    if (!isTry(tx)) continue;
     if (monthKeyOf(parseIso(tx.date)) !== key) continue;
     if (tx.type === "gelir") income += tx.amount;
     else expense += tx.amount;
@@ -263,6 +292,7 @@ export function monthSeriesByKey(
     byDay.set(day, point);
   }
   for (const tx of data.transactions) {
+    if (!isTry(tx)) continue;
     const date = parseIso(tx.date);
     if (monthKeyOf(date) !== key) continue;
     const point = byDay.get(date.getDate());
@@ -286,6 +316,7 @@ export function categoryTotalsByKey(
 ): CategoryTotal[] {
   const map = new Map<string, CategoryTotal>();
   for (const tx of data.transactions) {
+    if (!isTry(tx)) continue;
     if (monthKeyOf(parseIso(tx.date)) !== key) continue;
     const existing = map.get(tx.category);
     if (existing) existing.total += tx.amount;

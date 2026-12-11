@@ -211,7 +211,7 @@ export default function Hesaplayicilar() {
     : null;
 
   return (
-    <div className="min-h-screen bg-background pl-64 text-foreground">
+    <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
 
       <main className="mx-auto max-w-7xl px-6 pb-20 pt-10 lg:px-8">

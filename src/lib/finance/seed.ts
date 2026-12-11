@@ -47,6 +47,24 @@ const txSeeds: TxSeed[] = [
   ["tx-20", "gelir", "Perakende satış — Haftalık hasılat", "Satış", "kasa-1", 7120, 26],
 ];
 
+/** Boş başlangıç verisi — demo kayıt yok. */
+export function createEmptyData(): FinanceData {
+  return {
+    accounts: [],
+    transactions: [],
+    upcomingPayments: [],
+    contacts: [],
+    invoices: [],
+    transfers: [],
+    todoSections: [],
+    todos: [],
+    products: [],
+    budgetTargets: [],
+    documents: [],
+  };
+}
+
+/** Örnek/demo veri — yalnızca testler ve isteğe bağlı demo için. */
 export function createSeedData(): FinanceData {
   const year = new Date().getFullYear();
   return {

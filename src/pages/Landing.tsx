@@ -23,8 +23,8 @@ const features = [
   },
   {
     icon: Users,
-    title: "Cari Yönetimi",
-    text: "Müşteri ve tedarikçi bakiyelerini alacak / borç dengesiyle takip edin.",
+    title: "Belge Arşivi",
+    text: "Fatura ve fişlerinizi arşivleyin, yapay zekâ ile alanları önceden doldurun.",
   },
   {
     icon: LayoutList,
@@ -146,7 +146,7 @@ export default function Landing() {
               Muhasebecinizin ihtiyaç duyduğu her şey
             </h2>
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              Kasadan ödeme planlamaya, cari hesaptan aylık özete — Mizan
+              Kasadan ödeme planlamaya, belge arşivinden aylık özete — Mizan
               modülleri tek bir sade arayüzde toplanır.
             </p>
           </div>
@@ -193,10 +193,15 @@ export default function Landing() {
             © 2026 Mizan — Profesyonel Muhasebe Yazılımı
           </p>
           <div className="flex items-center gap-5 text-xs text-muted-foreground">
-            <a href="#" className="hover:text-foreground transition-colors">
-              Gizlilik
-            </a>
-            <a href="#" className="hover:text-foreground transition-colors">
+            <Link to="/ayarlar" className="hover:text-foreground transition-colors">
+              Veri ve Gizlilik
+            </Link>
+            <a
+              href="https://github.com/oseras-cmd/mizan-muhasebe/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-foreground transition-colors"
+            >
               Destek
             </a>
           </div>

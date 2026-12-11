@@ -5,6 +5,9 @@
  * - Brüt asgari ücret 2026: 33.030,00 TL (günlük 1.101,00 TL), net 28.075,50 TL
  * - TCMB kısa vadeli avans faiz oranı (20.12.2025'ten itibaren): %39,75
  * - Damga vergisi 2026 maktu: bilanço 616,30 TL, gelir tablosu 294,20 TL (71 seri no'lu DV GT)
+ *
+ * 2027: Asgari ücret, SGK tavanı ve kıdem tavanı Resmî Gazete'de ilan edildiğinde
+ * bu dosyadaki değerler güncellenmeli. O tarihe kadar 2026 değerleri kullanılır.
  */
 
 export const PARAMS_2026 = {

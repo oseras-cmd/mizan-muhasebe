@@ -575,7 +575,7 @@ export default function Gorevler() {
   }, [filteredTodos, todoSections, selectedSection, filter]);
 
   return (
-    <div className="min-h-screen bg-background pl-64 text-foreground">
+    <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
       <div className="mx-auto max-w-4xl px-6 pb-24 pt-10">
       {/* Header */}

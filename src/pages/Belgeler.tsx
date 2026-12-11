@@ -667,7 +667,7 @@ export default function Belgeler() {
   }, [okumaDoc]);
 
   return (
-    <div className="min-h-screen bg-background pl-64 text-foreground">
+    <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
       <main className="mx-auto w-full max-w-5xl px-6 py-8">
         <div className="mb-6 flex items-center justify-between">
@@ -1237,6 +1237,15 @@ export default function Belgeler() {
                     (görsel/PDF) modele iletilir.
                   </p>
                 </div>
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/[0.06] px-4 py-3 text-xs leading-5 text-foreground">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                  <p>
+                    <strong>Uyarı:</strong> API anahtarı tarayıcıda <strong>düz metin</strong> olarak
+                    saklanır ve anahtarı bilen herkes sizin kotanızı kullanabilir. Ortak
+                    kullanılan bir bilgisayarda anahtarı kaydetmeyin; işiniz bitince
+                    "Anahtarı Sil" ile kaldırın ve anahtarı Google AI Studio'dan sınırlandırın.
+                  </p>
+                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ai-key">Google AI Studio API Anahtarı</Label>
                   <Input
@@ -1270,6 +1279,18 @@ export default function Belgeler() {
                       }}
                     >
                       Daha sonra
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => {
+                        setGoogleApiKey("");
+                        setAnahtarInput("");
+                        toast.success("API anahtarı bu cihazdan silindi.");
+                      }}
+                    >
+                      Anahtarı Sil
                     </Button>
                     <Button size="sm" onClick={anahtariKaydet}>
                       <KeyRound className="mr-1.5 size-3.5" />

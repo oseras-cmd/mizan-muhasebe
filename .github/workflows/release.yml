@@ -28,10 +28,8 @@ jobs:
       - name: Uygulamayı derle (tsc + vite)
         run: bun run build
 
-      - name: Convex tiplerini doğrula (varsa)
         shell: bash
         run: |
-          if [ -d src/convex/_generated ]; then echo "Convex tipleri mevcut"; else echo "UYARI: src/convex/_generated eksik"; fi
 
       - name: Windows portable exe paketle
         run: npx electron-builder --win portable --publish never

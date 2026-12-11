@@ -22,6 +22,7 @@ export function VergiTakvimiHesap() {
   const bugun = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
   const siradaki = useMemo(() => takvimSiradaki({ periyot }, bugun), [periyot, bugun]);
   const sonraki = useMemo(() => takvimSonraki({ periyot }, bugun), [periyot, bugun]);
+  const takvimYil = siradaki[0]?.tarih.getFullYear() ?? bugun.getFullYear();
 
   // Ay bazlı gruplama (sadece gelecek/bugün)
   const ayGruplari = useMemo(() => {
@@ -41,7 +42,7 @@ export function VergiTakvimiHesap() {
 
   const excelSections = [
     {
-      title: "2026 Vergi Takvimi — Sırada Bekleyenler",
+      title: `${takvimYil} Vergi Takvimi — Sırada Bekleyenler`,
       headers: ["Son Tarih", "Gün", "Beyanname / İşlem", "Kategori", "Periyot", "Not"],
       rows: siradaki.map((x) => [fmtTarih(x.tarih), x.kalanGun, x.kayit.ad, x.kayit.kategori, x.kayit.periyot, x.kayit.not ?? ""]),
       notes: [
@@ -54,14 +55,14 @@ export function VergiTakvimiHesap() {
 
   return (
     <div className="print-area" ref={areaRef}>
-      <PrintHeader title="2026 Vergi Takvimi" subtitle={sonraki ? `Sıradaki: ${sonraki.kayit.ad} — ${fmtTarih(sonraki.tarih)}` : undefined} />
+      <PrintHeader title={`${takvimYil} Vergi Takvimi`} subtitle={sonraki ? `Sıradaki: ${sonraki.kayit.ad} — ${fmtTarih(sonraki.tarih)}` : undefined} />
       <CalcCard
-        title="2026 — Aya Göre Vergi Takvimi"
+        title={`${takvimYil} — Aya Göre Vergi Takvimi`}
         subtitle="Beyannameler için tek takvim: KDV, Muhtasar, SGK, ÖTV, GEKAP — bütün son tarihler tek yerde"
         actions={
           <CalcActions
             excelName="mizan-vergi-takvimi"
-            excelTitle="2026 Vergi Takvimi"
+            excelTitle={`${takvimYil} Vergi Takvimi`}
             excelSheet="Vergi Takvimi"
             excelSections={excelSections}
             pdfTargetRef={areaRef}

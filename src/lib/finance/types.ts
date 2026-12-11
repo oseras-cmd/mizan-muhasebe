@@ -35,6 +35,8 @@ export interface Transaction {
   category: TransactionCategory;
   accountId: string;
   amount: number;
+  /** İşlem para birimi (eski kayıtlarda boş → TRY) */
+  currency?: AccountCurrency;
   /** ISO tarih (yyyy-aa-gg) */
   date: string;
   /** Fatura ödemesiyle otomatik oluşturulduysa bağlı fatura */

@@ -2,7 +2,7 @@
 
 **Mizan**, muhasebeciler ve küçük işletmeler için geliştirilmiş, tarayıcıda çalışan (isterseniz Electron ile masaüstü uygulamasına paketlenen) bir ön muhasebe uygulamasıdır. Ödeme takibi, belge arşivi, görev listesi ve **30 hesaplama aracını** tek çatı altında toplar.
 
-> Tüm veriler **cihazınızın yerel deposunda** (`localStorage`) tutulur; hiçbir veri sunucuya gönderilmez. Ayarlar sayfasından yedek alıp geri yükleyebilirsiniz.
+> Tüm veriler **cihazınızın yerel deposunda** (`localStorage`) tutulur. Ayarlar sayfasından dosya yedeği alabilir, isterseniz GitHub Gist tabanlı **bulut yedeğini** açabilirsiniz. İlk açılışta uygulama **boş** başlar; örnek/demo kayıt yüklenmez.
 
 ---
 
@@ -11,13 +11,13 @@
 | Bölüm | Ne yapar? |
 |---|---|
 | **Panel** (`/dashboard`) | Günlük özet: yaklaşan ödemeler, son işlemler, grafikler |
-| **Ödemeler** (`/odemeler`) | Tekrarlayan/planlı ödemeler, fatura ve cari takibi |
+| **Ödemeler** (`/odemeler`) | Tekrarlayan/planlı ödemeler, kısmi ödeme ve vade takibi |
 | **Ödeme Geçmişi** (`/odeme-gecmisi`) | Yapılan ödemelerin dökümü ve araması |
 | **Rapor** (`/rapor`) | Gelir–gider raporları ve dışa aktarım |
 | **Görevler** (`/gorevler`) | Muhasebe takvimine yönelik görev listesi |
 | **Hesaplayıcılar** (`/hesaplayicilar`) | 30 araç — aşağıda detaylı |
 | **Belgeler** (`/belgeler`) | Belge arşivi ve OCR ile belge okuma |
-| **Ayarlar** (`/ayarlar`) | Tema, yedek al/geri yükle, uygulama bilgileri |
+| **Ayarlar** (`/ayarlar`) | Hesap yönetimi, dosya/bulut yedeği, tema, uygulama bilgileri |
 
 ### Hesaplayıcılar (30 araç)
 
@@ -88,8 +88,8 @@ src/
 │   ├── ui/                 # Shadcn bileşenleri
 │   └── ...                 # AppHeader, UpdateChecker vb.
 ├── lib/finance/            # Çekirdek: store, format, rates, dashboard, yedekleme, tema
-├── data/                   # Sabit veri listeleri (ör. VERİ BANKASI → masrafListesi.ts)
-└── convex/                 # (starter kaynaklı — uygulama tarafında kullanılmıyor)
+├── components/calculators/engine/  # Hesaplayıcı parametreleri (params.ts, vergiTakvimi.ts)
+└── data/                   # Sabit veri listeleri (ör. VERİ BANKASI → masrafListesi.ts)
 electron/                   # Masaüstü kabuğu (main.cjs, preload.cjs)
 tests/ + src/**/__tests__/  # Testler
 .github/workflows/          # release.yml → push'da Windows exe + GitHub Release
@@ -111,7 +111,11 @@ tests/ + src/**/__tests__/  # Testler
 ## Notlar
 
 - Veriler yalnız o cihazın tarayıcısında saklanır; cihaz değişirse Ayarlar'dan
-  aldığınız yedek dosyasını geri yükleyin.
+  aldığınız yedek dosyasını geri yükleyin veya bulut yedeğini kullanın.
+- Uygulama boş veriyle açılır; hesapları **Ayarlar → Hesaplar** bölümünden ekleyin.
 - Vergi oranları, asgari ücret ve tavanlar gibi parametreler
-  `src/lib/finance/params.ts` içinde toplanmıştır; yıl güncellemeleri orada yapılır.
+  `src/components/calculators/engine/params.ts` içinde toplanmıştır; yıl
+  güncellemeleri orada yapılır. 2027 değerleri ilan edilince güncellenmelidir.
+- Vergi takvimi yıl parametrelidir: `engine/vergiTakvimi.ts` 2026 ve 2027
+  listelerini üretir; sonraki yıllar aynı kurallarla otomatik hesaplanır.
 - `GÜNCEL MASRAF LİSTESİ 2026.xlsx` reposun kökünde örnek/veri kaynağı dosyasıdır.

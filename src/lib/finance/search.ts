@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { useFinanceData } from "./store";
 
 export interface SearchResult {
-  kind: "cari" | "islem" | "odeme" | "gorev" | "hesap" | "urun";
+  kind: "islem" | "odeme" | "gorev" | "hesap" | "urun";
   id: string;
   title: string;
   subtitle: string;
@@ -22,24 +22,6 @@ export function useGlobalSearch() {
     const q = query.toLowerCase().trim();
 
     const matches: SearchResult[] = [];
-
-    // Cariler
-    for (const c of data.contacts) {
-      if (
-        c.name.toLowerCase().includes(q) ||
-        c.taxNo?.toLowerCase().includes(q) ||
-        c.phone?.toLowerCase().includes(q) ||
-        c.email?.toLowerCase().includes(q)
-      ) {
-        matches.push({
-          kind: "cari",
-          id: c.id,
-          title: c.name,
-          subtitle: c.type === "musteri" ? "Müşteri" : "Tedarikçi",
-          url: "/cariler",
-        });
-      }
-    }
 
     // İşlemler
     for (const t of data.transactions) {
@@ -122,7 +104,6 @@ export function useGlobalSearch() {
 }
 
 const KIND_LABELS: Record<string, string> = {
-  cari: "Cari",
   islem: "İşlem",
   odeme: "Ödeme",
   gorev: "Görev",

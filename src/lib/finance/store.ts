@@ -33,7 +33,7 @@ import type {
   Transfer,
   UpcomingPayment,
 } from "./types";
-import { createSeedData } from "./seed";
+import { createEmptyData, createSeedData } from "./seed";
 
 const STORAGE_KEY = "mizan-finance-data-v1";
 
@@ -72,25 +72,26 @@ export function isCompleteFinanceData(value: unknown): value is FinanceData {
 }
 
 function loadFinanceData(): FinanceData {
-  const seed = createSeedData();
+  // İlk açılışta boş veri ile başla (örnek/demo kayıt yok).
+  const empty = createEmptyData();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
       if (isLegacyFinanceData(parsed)) {
-        // Kullanıcının girdiği verileri koru; yeni eklenen koleksiyonları tohumdan doldur.
+        // Kullanıcının girdiği verileri koru; eksik koleksiyonları boş doldur.
         const result: FinanceData = {
-          accounts: parsed.accounts ?? seed.accounts,
-          transactions: parsed.transactions ?? seed.transactions,
-          upcomingPayments: parsed.upcomingPayments ?? seed.upcomingPayments,
-          contacts: parsed.contacts ?? seed.contacts,
-          invoices: parsed.invoices ?? seed.invoices,
-          transfers: parsed.transfers ?? seed.transfers,
-          todoSections: parsed.todoSections ?? seed.todoSections,
-          todos: parsed.todos ?? seed.todos,
-          products: parsed.products ?? seed.products,
-          budgetTargets: parsed.budgetTargets ?? seed.budgetTargets,
-          documents: parsed.documents ?? seed.documents,
+          accounts: parsed.accounts ?? empty.accounts,
+          transactions: parsed.transactions ?? empty.transactions,
+          upcomingPayments: parsed.upcomingPayments ?? empty.upcomingPayments,
+          contacts: parsed.contacts ?? empty.contacts,
+          invoices: parsed.invoices ?? empty.invoices,
+          transfers: parsed.transfers ?? empty.transfers,
+          todoSections: parsed.todoSections ?? empty.todoSections,
+          todos: parsed.todos ?? empty.todos,
+          products: parsed.products ?? empty.products,
+          budgetTargets: parsed.budgetTargets ?? empty.budgetTargets,
+          documents: parsed.documents ?? empty.documents,
         };
         // Migration: eski hesapların currency alanını ekle
         result.accounts = result.accounts.map((account) => ({
@@ -103,9 +104,9 @@ function loadFinanceData(): FinanceData {
       }
     }
   } catch {
-    // Bozuk veri varsa temiz tohum verisine dön.
+    // Bozuk veri varsa boş veriye dön.
   }
-  return seed;
+  return empty;
 }
 
 // Paylaşılan reaktif store: bileşenler veriyi canlı paylaşır ve
@@ -199,11 +200,18 @@ export function importFinanceData(raw: string): boolean {
   }
 }
 
-/** Tüm veriyi varsayılan tohum verisine döndürür. */
+/** Örnek/demo veriye döndürür (testler ve demo için). */
 export function resetFinanceData(): FinanceData {
   const seed = createSeedData();
   setFinanceData(seed);
   return seed;
+}
+
+/** Tüm kayıtları siler — boş başlangıç. */
+export function clearFinanceData(): FinanceData {
+  const empty = createEmptyData();
+  setFinanceData(empty);
+  return empty;
 }
 
 export function useFinanceData(): FinanceData {
@@ -266,6 +274,8 @@ export interface NewTransactionInput {
   accountId: string;
   amount: number;
   date: string;
+  /** İşlem para birimi (verilmezse hesabın para birimi kullanılır) */
+  currency?: AccountCurrency;
   /** Onaylanan belgeden oluşturulduysa bağlı belge */
   documentId?: string;
   /** Proje/etiket (opsiyonel) */
@@ -274,9 +284,11 @@ export interface NewTransactionInput {
 
 /** Gelir/gider kaydı ekler ve seçili hesabın bakiyesini anında günceller. */
 export function addTransaction(input: NewTransactionInput): Transaction {
+  const account = data.accounts.find((a) => a.id === input.accountId);
   const transaction: Transaction = {
     id: newId("tx"),
     ...input,
+    currency: input.currency ?? account?.currency ?? "TRY",
     documentId: input.documentId || undefined,
   };
   const sign = input.type === "gelir" ? 1 : -1;
@@ -365,6 +377,45 @@ export function deleteTransaction(id: string) {
   });
 }
 
+/** İşlemi düzeltir; hesap bakiyeleri eski kaydı geri alıp yeni değeri uygular. */
+export function updateTransaction(
+  id: string,
+  patch: Partial<Pick<NewTransactionInput, "type" | "description" | "category" | "accountId" | "amount" | "date" | "currency">>,
+): Transaction | undefined {
+  const tx = data.transactions.find((t) => t.id === id);
+  if (!tx) return undefined;
+  const nextType = patch.type ?? tx.type;
+  const nextAccountId = patch.accountId ?? tx.accountId;
+  const nextAmount = patch.amount !== undefined ? round2(patch.amount) : tx.amount;
+  if (nextAmount <= 0) return undefined;
+  const nextCurrency = patch.currency ?? tx.currency ?? "TRY";
+
+  const updated: Transaction = {
+    ...tx,
+    type: nextType,
+    description: patch.description !== undefined ? patch.description.trim() : tx.description,
+    category: patch.category ?? tx.category,
+    accountId: nextAccountId,
+    amount: nextAmount,
+    date: patch.date ?? tx.date,
+    currency: nextCurrency,
+  };
+
+  setFinanceData({
+    ...data,
+    transactions: data.transactions.map((t) => (t.id === id ? updated : t)),
+    accounts: data.accounts.map((account) => {
+      const eskiEtki =
+        account.id === tx.accountId ? (tx.type === "gelir" ? tx.amount : -tx.amount) : 0;
+      const yeniEtki =
+        account.id === nextAccountId ? (nextType === "gelir" ? nextAmount : -nextAmount) : 0;
+      const delta = yeniEtki - eskiEtki;
+      return delta === 0 ? account : { ...account, balance: round2(account.balance + delta) };
+    }),
+  });
+  return updated;
+}
+
 export function deleteTransfer(id: string) {
   const transfer = data.transfers.find((t) => t.id === id);
   if (!transfer) return;
@@ -400,7 +451,9 @@ export interface NewUpcomingPaymentInput {
 
 /** Bir sonraki vade tarihini hesapla */
 export function getNextDueDate(currentDueDate: string, recurringType: RecurringType): string {
-  const date = new Date(currentDueDate);
+  // Tarihi yerel saatte çöz — `new Date(iso)` UTC okur ve gün kayması yapabilir.
+  const [yil, ay, gun] = currentDueDate.split("-").map(Number);
+  const date = new Date(yil, ay - 1, gun);
   switch (recurringType) {
     case "gunluk":
       date.setDate(date.getDate() + 1);
@@ -417,7 +470,10 @@ export function getNextDueDate(currentDueDate: string, recurringType: RecurringT
     default:
       break;
   }
-  return date.toISOString().slice(0, 10);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function addUpcomingPayment(
@@ -1020,7 +1076,7 @@ export function getTodoReminders(): TodoReminder[] {
   for (const task of data.todos) {
     if (task.completed || !task.dueDate) continue;
 
-    const due = new Date(task.dueDate);
+    const due = new Date(`${task.dueDate}T00:00:00`);
     const diffMs = due.getTime() - now.getTime();
     const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
     const reminderDays = task.reminderDays ?? 1; // Varsayılan 1 gün öncesinden hatırlat

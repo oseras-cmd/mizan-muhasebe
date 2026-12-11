@@ -1,6 +1,7 @@
 import { AppHeader } from "@/components/AppHeader";
 import { FormattedInput } from "@/components/FormattedInput";
 import {
+  formatCurrency,
   formatDate,
   formatTRY,
   parseTurkishNumber,
@@ -55,15 +56,14 @@ export default function OdemeGecmisi() {
   const [period, setPeriod] = useState<"hepsi" | "ay">("hepsi");
   const [month, setMonth] = useState<string>(monthKey(todayIso()));
 
-  /** Ödeme etiketi içeren gider işlemleri (planlı ödemeler + kısmi ödemeler) */
+  /** Tüm gider ödemeleri — planlı/kısmi ödeme, fatura ödemesi ve "Ödeme" kategorisi */
   const history = useMemo<HistoryEntry[]>(() => {
     return data.transactions
-      .filter(
-        (tx) =>
-          tx.type === "gider" &&
-          (tx.description.toLowerCase().includes("planlı ödeme") ||
-            tx.description.toLowerCase().includes("kısmi ödeme")),
-      )
+      .filter((tx) => {
+        if (tx.type !== "gider") return false;
+        if (tx.category === "Ödeme" || tx.invoiceId) return true;
+        return /planlı ödeme|kısmi ödeme|fatura ödemesi|ödeme —/i.test(tx.description);
+      })
       .map((tx) => {
         // "Planlı ödeme — X" / "Kısmi ödeme — X (…)" etiketini ayıkla
         let label = tx.description;
@@ -71,14 +71,15 @@ export default function OdemeGecmisi() {
         if (dashIdx >= 0) label = tx.description.slice(dashIdx + 1).trim();
         const parenIdx = label.indexOf(" (");
         if (parenIdx > 0) label = label.slice(0, parenIdx).trim();
+        const account = tx.accountId ? accountById(data, tx.accountId) : undefined;
         const company = companyLabel(tx.company);
         return {
           id: tx.id,
           date: tx.date,
           label,
           amount: tx.amount,
-          currency: "TRY" as const,
-          accountName: company || (tx.accountId ? accountById(data, tx.accountId)?.name ?? "—" : "—"),
+          currency: tx.currency ?? account?.currency ?? "TRY",
+          accountName: company || account?.name || "—",
           kind: "odeme" as const,
         };
       })
@@ -124,8 +125,15 @@ export default function OdemeGecmisi() {
     [income, q, period, month],
   );
 
-  const totalPaid = filtered.reduce((s, e) => s + e.amount, 0);
-  const totalIncome = filteredIncome.reduce((s, tx) => s + tx.amount, 0);
+  // Toplamlar para birimine göre ayrı hesaplanır; ₺ toplamına döviz eklenmez.
+  const totalPaid = filtered
+    .filter((e) => e.currency === "TRY")
+    .reduce((s, e) => s + e.amount, 0);
+  const paidForeign = filtered.filter((e) => e.currency !== "TRY");
+  const totalIncome = filteredIncome
+    .filter((tx) => (tx.currency ?? "TRY") === "TRY")
+    .reduce((s, tx) => s + tx.amount, 0);
+  const incomeForeign = filteredIncome.filter((tx) => (tx.currency ?? "TRY") !== "TRY");
   const netFlow = totalIncome - totalPaid;
 
   /* Gruplama: ay + gün */
@@ -141,15 +149,17 @@ export default function OdemeGecmisi() {
   }, [filtered]);
 
   const cashValue = parseTurkishNumber(String(cash).replace(".", ","));
-  const remainingTotal = data.upcomingPayments.reduce(
-    (sum, p) => sum + (p.amount - (p.paidAmount ?? 0)),
-    0,
+  const remainingTotal = data.upcomingPayments
+    .filter((p) => (p.currency ?? "TRY") === "TRY")
+    .reduce((sum, p) => sum + (p.amount - (p.paidAmount ?? 0)), 0);
+  const remainingForeign = data.upcomingPayments.filter(
+    (p) => (p.currency ?? "TRY") !== "TRY" && p.paidAmount !== p.amount,
   );
   const afterPayments = cashValue - remainingTotal;
   const needMore = afterPayments < 0;
 
   return (
-    <div className="min-h-screen bg-background pl-64 text-foreground">
+    <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
 
       <main className="mx-auto max-w-6xl px-6 pb-20 pt-10">
@@ -180,6 +190,11 @@ export default function OdemeGecmisi() {
             <p className="mt-1.5 text-xs text-muted-foreground">
               {filtered.length} ödeme kaydı
             </p>
+            {paidForeign.length > 0 && (
+              <p className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                {paidForeign.map((e) => formatCurrency(e.amount, e.currency)).join(" · ")} (döviz)
+              </p>
+            )}
           </div>
           <div className="bg-card p-5">
             <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -192,6 +207,11 @@ export default function OdemeGecmisi() {
             <p className="mt-1.5 text-xs text-muted-foreground">
               {filteredIncome.length} gelir kaydı
             </p>
+            {incomeForeign.length > 0 && (
+              <p className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                {incomeForeign.map((tx) => formatCurrency(tx.amount, tx.currency ?? "TRY")).join(" · ")} (döviz)
+              </p>
+            )}
           </div>
           <div className="bg-card p-5">
             <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -245,6 +265,14 @@ export default function OdemeGecmisi() {
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
                   {data.upcomingPayments.filter((p) => (p.paidAmount ?? 0) < p.amount).length} kalem
+                  {remainingForeign.length > 0 && (
+                    <>
+                      {" — döviz: "}
+                      {remainingForeign
+                        .map((p) => formatCurrency(p.amount - (p.paidAmount ?? 0), p.currency ?? "TRY"))
+                        .join(" · ")}
+                    </>
+                  )}
                 </p>
               </div>
               <div className="rounded-md border border-border/50 bg-background p-3">
@@ -398,7 +426,7 @@ export default function OdemeGecmisi() {
                         </div>
                       </div>
                       <p className="shrink-0 font-mono text-sm tabular-nums text-foreground">
-                        −{formatTRY(entry.amount)}
+                        −{formatCurrency(entry.amount, entry.currency)}
                       </p>
                     </li>
                   ))}
@@ -424,7 +452,7 @@ export default function OdemeGecmisi() {
                 Gelir kaydı yok
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Dashboard veya Gelir/Gider bölümünden gelir ekleyin.
+                Dashboard'daki Hızlı İşlem kartından gelir ekleyin.
               </p>
             </div>
           ) : (
@@ -449,7 +477,7 @@ export default function OdemeGecmisi() {
                     </div>
                   </div>
                   <p className="shrink-0 font-mono text-sm tabular-nums text-emerald-600">
-                    +{formatTRY(tx.amount)}
+                    +{formatCurrency(tx.amount, tx.currency ?? accountById(data, tx.accountId)?.currency ?? "TRY")}
                   </p>
                 </li>
               ))}

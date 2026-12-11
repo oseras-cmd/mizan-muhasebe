@@ -13,6 +13,7 @@ import {
   FolderOpen,
   LayoutDashboard,
   LayoutList,
+  Menu,
   Moon,
   Search,
   Settings,
@@ -32,7 +33,6 @@ import {
   exportTransactionsCSV,
   exportAccountsCSV,
 } from "@/lib/finance/csvExport";
-import { exportAllExcel } from "@/lib/finance/excelExport";
 
 const navGroups = [
   {
@@ -71,6 +71,7 @@ export function AppHeader() {
   const [isDark, setIsDark] = useState(() => getResolvedTheme() === "dark");
   const [showSearch, setShowSearch] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [activeResult, setActiveResult] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const { query, setQuery, results } = useGlobalSearch();
@@ -132,7 +133,7 @@ export function AppHeader() {
     setActiveResult(0);
   }
 
-  const handleExport = (kind: string) => {
+  const handleExport = async (kind: string) => {
     setShowExport(false);
     switch (kind) {
       case "contacts":
@@ -150,18 +151,33 @@ export function AppHeader() {
       case "accounts":
         exportAccountsCSV(data.accounts);
         break;
-      case "excel":
+      case "excel": {
+        // xlsx kütüphanesi yalnızca bu işlemde yüklenir (ana paket küçük kalsın).
+        const { exportAllExcel } = await import("@/lib/finance/excelExport");
         exportAllExcel(data);
         toast.dismiss();
         toast.success("Excel dosyası indirildi — tüm sayfalar.");
         return;
+      }
     }
     toast.success("CSV dosyası indirildi.");
   };
 
   return (
     <>
-      <aside className="fixed inset-y-0 left-0 z-20 flex w-64 flex-col border-r border-sidebar-border/80 bg-sidebar">
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden
+        />
+      )}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-sidebar-border/80 bg-sidebar transition-transform duration-200 lg:z-20 lg:translate-x-0",
+          mobileOpen ? "translate-x-0" : "-translate-x-full",
+        )}
+      >
         <div className="flex h-16 items-center gap-2 border-b border-sidebar-border/60 px-6">
           <NavLink to="/dashboard" className="shrink-0">
             <Wordmark />
@@ -178,6 +194,7 @@ export function AppHeader() {
                   <NavLink
                     key={item.to}
                     to={item.to}
+                    onClick={() => setMobileOpen(false)}
                     className={({ isActive }) =>
                       cn(
                         "flex items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] font-medium transition-colors",
@@ -225,12 +242,27 @@ export function AppHeader() {
           </div>
         </div>
       </aside>
-      <div className="pl-64">
+      <div>
       <header className="sticky top-0 z-10 border-b border-border/60 bg-background/80 backdrop-blur-md">
         <div className="flex h-14 items-center justify-between gap-4 px-6">
           <div className="flex min-w-0 items-center gap-5">
+            <div className="lg:hidden">
+              <Wordmark />
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {/* Mobil menü */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-9 text-muted-foreground hover:text-foreground lg:hidden"
+              onClick={() => setMobileOpen(true)}
+              title="Menü"
+            >
+              <Menu className="size-4" />
+            </Button>
+
             {/* Arama */}
             <Button
               type="button"
@@ -271,7 +303,7 @@ export function AppHeader() {
                         key={item.kind}
                         type="button"
                         className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted"
-                        onClick={() => handleExport(item.kind)}
+                        onClick={() => void handleExport(item.kind)}
                       >
                         <Download className="size-3.5 text-muted-foreground" />
                         {item.label}

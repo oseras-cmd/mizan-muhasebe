@@ -10,28 +10,29 @@ import {
   accountById,
   buildMonthlySeries,
 
+  cashTotals,
   dueLabel,
   monthTotals,
   overduePayments,
   recentTransactions,
 
-
-  totalCash,
   upcomingPaymentsSorted,
 } from "@/lib/finance/dashboard";
 import {
+  formatCurrency,
   formatDate,
   formatFullDate,
   formatMonthName,
   formatMonthYear,
   formatTRY,
+  todayIso,
 } from "@/lib/finance/format";
-import { addTransaction, useFinanceData } from "@/lib/finance/store";
+import { addTransaction, deleteTransaction, updateTransaction, useFinanceData } from "@/lib/finance/store";
 import { buildCashflowProjection } from "@/lib/finance/cashflow";
 import { useTcmbRates, POPULAR_CODES, rateChange, sourceLabel } from "@/lib/finance/tcmbRates";
 import { takvimSiradaki, AY_ADLARI } from "@/components/calculators/engine/vergiTakvimi";
 import { cn } from "@/lib/utils";
-import type { TransactionCategory } from "@/lib/finance/types";
+import type { Account, Transaction, TransactionCategory } from "@/lib/finance/types";
 import { companyLabel } from "@/lib/finance/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,6 +45,7 @@ import {
   ChevronRight,
   Globe,
   Minus,
+  Pencil,
   Plus,
   RefreshCw,
   ReceiptText,
@@ -289,7 +291,7 @@ function VergiTakvimiSection() {
           <div>
             <h2 className="text-sm font-semibold text-foreground">Vergi Takvimi</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              2026 beyanname ve bildirim son tarihleri
+              {bugun.getFullYear()} beyanname ve bildirim son tarihleri
             </p>
           </div>
         </div>
@@ -306,7 +308,7 @@ function VergiTakvimiSection() {
         <div className="px-5 py-10 text-center sm:px-6">
           <p className="text-sm font-medium text-foreground">Sırada bekleyen yükümlülük yok 🎉</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            2026 takvimindeki tüm son tarihler geçti.
+            {bugun.getFullYear()} takvimindeki tüm son tarihler geçti.
           </p>
         </div>
       ) : (
@@ -397,7 +399,7 @@ function VergiTakvimiSection() {
       {/* Yıllık şerit — her ayın yükümlülük sayısı */}
       <div className="border-t border-border/70 px-5 py-3.5 sm:px-6">
         <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">
-          2026 Yıllık Görünüm
+          {bugun.getFullYear()} Yıllık Görünüm
         </p>
         <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-12">
           {AY_ADLARI.map((m, idx) => {
@@ -429,11 +431,144 @@ function VergiTakvimiSection() {
   );
 }
 
+function TransactionEditDialog({
+  tx,
+  accounts,
+  onClose,
+}: {
+  tx: Transaction;
+  accounts: Account[];
+  onClose: () => void;
+}) {
+  const [type, setType] = useState<"gelir" | "gider">(tx.type);
+  const [description, setDescription] = useState(tx.description);
+  const [category, setCategory] = useState<TransactionCategory>(tx.category);
+  const [accountId, setAccountId] = useState(tx.accountId);
+  const [amount, setAmount] = useState(tx.amount);
+  const [date, setDate] = useState(tx.date);
+  const currency =
+    accounts.find((a) => a.id === accountId)?.currency ?? tx.currency ?? "TRY";
+
+  const save = () => {
+    if (!description.trim() || amount <= 0) {
+      toast.error("Açıklama ve tutar zorunludur.");
+      return;
+    }
+    if (!accountId) {
+      toast.error("Bir hesap seçin.");
+      return;
+    }
+    updateTransaction(tx.id, { type, description, category, accountId, amount, date });
+    toast.success("İşlem güncellendi.");
+    onClose();
+  };
+
+  const remove = () => {
+    if (!window.confirm("Bu işlem silinsin mi? Hesap bakiyesi geri alınır.")) return;
+    deleteTransaction(tx.id);
+    toast.success("İşlem silindi.");
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-lg border bg-card p-5 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="text-sm font-semibold text-foreground">İşlemi Düzelt</h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Kayıt güncellenince hesap bakiyesi yeniden hesaplanır.
+        </p>
+
+        <div className="mt-4 grid gap-3">
+          <div className="flex gap-1 rounded-md border border-border/70 p-0.5">
+            {(["gider", "gelir"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={cn(
+                  "flex-1 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors",
+                  type === t ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted",
+                )}
+                onClick={() => setType(t)}
+              >
+                {t === "gelir" ? "Gelir" : "Gider"}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            placeholder="Açıklama"
+            className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <FormattedInput placeholder="0,00" value={amount} onChange={setAmount} />
+          <select
+            className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+            value={category}
+            onChange={(e) => setCategory(e.target.value as TransactionCategory)}
+          >
+            {CATEGORY_OPTIONS.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          <select
+            className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+            value={accountId}
+            onChange={(e) => setAccountId(e.target.value)}
+          >
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <input
+            type="date"
+            className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <p className="text-[11px] text-muted-foreground">
+            Para birimi hesaptan alınır: <strong>{currency}</strong>
+          </p>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            onClick={remove}
+          >
+            Sil
+          </Button>
+          <div className="flex gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+              İptal
+            </Button>
+            <Button type="button" size="sm" onClick={save}>
+              Kaydet
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const data = useFinanceData();
   const now = new Date();
 
-  const cash = totalCash(data);
+  const cashList = cashTotals(data);
+  const cashLabel = cashList.length
+    ? cashList.map((item) => formatCurrency(item.total, item.currency)).join(" · ")
+    : formatTRY(0);
   const totals = monthTotals(data, now);
   const series = buildMonthlySeries(data, now);
   const upcoming = upcomingPaymentsSorted(data);
@@ -452,6 +587,7 @@ export default function Dashboard() {
   const [quickCategory, setQuickCategory] = useState<TransactionCategory>("Diğer");
   const [quickAccount, setQuickAccount] = useState(data.accounts[0]?.id ?? "");
   const [showQuick, setShowQuick] = useState(false);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
   const handleQuickTransaction = useCallback(() => {
     if (!quickDesc.trim() || quickAmount <= 0 || !quickAccount) {
@@ -464,7 +600,7 @@ export default function Dashboard() {
       category: quickCategory,
       accountId: quickAccount,
       amount: quickAmount,
-      date: new Date().toISOString().slice(0, 10),
+      date: todayIso(),
     });
     toast.success(`${quickType === "gelir" ? "Gelir" : "Gider"} kaydedildi — ${formatTRY(quickAmount)}`);
     setQuickDesc("");
@@ -497,8 +633,8 @@ export default function Dashboard() {
   const kpis = [
     {
       label: "Toplam Kasa",
-      value: formatTRY(cash),
-      caption: `${data.accounts.length} hesap — kasa ve bankalar`,
+      value: cashLabel,
+      caption: `${data.accounts.length} hesap — para birimine göre ayrı`,
       icon: <Wallet className="size-4" />,
       tone: "primary" as const,
     },
@@ -529,7 +665,7 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="min-h-screen bg-background pl-64 text-foreground">
+    <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
 
       <main className="mx-auto max-w-7xl px-8 pb-20 pt-8">
@@ -984,21 +1120,41 @@ export default function Dashboard() {
                         </p>
                       </div>
                     </div>
-                    <p
-                      className={cn(
-                        "shrink-0 font-mono text-sm font-medium tabular-nums",
-                        isIncome ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400",
-                      )}
-                    >
-                      {isIncome ? "+" : "−"}
-                      {formatTRY(tx.amount)}
-                    </p>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <p
+                        className={cn(
+                          "font-mono text-sm font-medium tabular-nums",
+                          isIncome ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400",
+                        )}
+                      >
+                        {isIncome ? "+" : "−"}
+                        {formatCurrency(tx.amount, tx.currency ?? account?.currency ?? "TRY")}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        title="İşlemi düzelt"
+                        onClick={() => setEditingTx(tx)}
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                    </div>
                   </li>
                 );
               })}
             </ul>
           </section>
         </div>
+
+        {editingTx && (
+          <TransactionEditDialog
+            tx={editingTx}
+            accounts={data.accounts}
+            onClose={() => setEditingTx(null)}
+          />
+        )}
 
         <footer className="mt-14 border-t border-border/70 pt-6 text-center text-xs text-muted-foreground">
           Mizan — verileriniz bu tarayıcıda güvenle saklanır ve sayfa
