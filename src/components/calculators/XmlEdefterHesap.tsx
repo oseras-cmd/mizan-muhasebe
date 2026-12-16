@@ -6,163 +6,10 @@ import { CalcCard, PrintHeader, InfoNote } from "./shared";
 import { CalcActions } from "./engine/CalcActions";
 import { Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
-
-interface YevFis {
-  yevNo: string;
-  tarih: string;
-  fisNo: string;
-  satirlar: { hesap: string; ad: string; aciklama: string; belge: string; borc: number; alacak: number }[];
-}
-interface KebirSatir {
-  yevTarih: string;
-  yevNo: string;
-  hesap: string;
-  ad: string;
-  aciklama: string;
-  borc: number;
-  alacak: number;
-}
-interface BeratBilgi {
-  basliklar: { etiket: string; deger: string }[];
-}
-
-type DefterTuru = "yevmiye" | "kebir" | "berat";
-
-function localText(el: Element | null | undefined): string {
-  return (el?.textContent ?? "").trim();
-}
-
-function firstByLocal(root: Element | null | undefined, localName: string, nsUris: string[]): Element | null {
-  if (!root) return null;
-  for (const ns of nsUris) {
-    const el = root.getElementsByTagNameNS(ns, localName)[0];
-    if (el) return el;
-  }
-  const all = root.getElementsByTagName("*");
-  for (const el of Array.from(all)) {
-    if (el.localName === localName) return el;
-  }
-  return null;
-}
-
-function allByLocal(root: Element, localName: string): Element[] {
-  const all = root.getElementsByTagName("*");
-  return Array.from(all).filter((el) => el.localName === localName);
-}
-
-function parseDefterXml(xml: string): { tur: DefterTuru; yevmiye: YevFis[]; kebir: KebirSatir[]; berat: BeratBilgi | null; toplamBorc: number; toplamAlacak: number } {
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
-  if (doc.getElementsByTagName("parsererror").length > 0) throw new Error("XML ayrıştırılamadı — dosya bozuk olabilir.");
-  const root = doc.documentElement;
-
-  // İsim alanlarını keşfet
-  const nsSet = new Set<string>();
-  const walk = (el: Element) => {
-    if (el.namespaceURI) nsSet.add(el.namespaceURI);
-    for (const c of Array.from(el.children)) walk(c);
-  };
-  walk(root);
-  const nsUris = Array.from(nsSet);
-
-  const num = (s: string) => {
-    const v = parseFloat(s);
-    return Number.isFinite(v) ? v : 0;
-  };
-
-  const yevmiye: YevFis[] = [];
-  const kebir: KebirSatir[] = [];
-  let berat: BeratBilgi | null = null;
-  let toplamBorc = 0;
-  let toplamAlacak = 0;
-
-  // XBRL-GL: journal → journalEntry (yevmiye)
-  const journal = firstByLocal(root, "journal", nsUris);
-  if (journal) {
-    for (const je of allByLocal(journal, "journalEntry")) {
-      const yevNo = localText(firstByLocal(je, "enteredBy", nsUris)?.getElementsByTagName("*")[0] ?? null) || "";
-      const tarihEl = firstByLocal(je, "enteredDate", nsUris);
-      const fisNoEl = firstByLocal(je, "documentNumber", nsUris) ?? firstByLocal(je, "documentType", nsUris);
-      const fis: YevFis = {
-        yevNo,
-        tarih: localText(tarihEl).slice(0, 10),
-        fisNo: localText(fisNoEl),
-        satirlar: [],
-      };
-      for (const line of allByLocal(je, "line")) {
-        // amount
-        const amount = num(localText(firstByLocal(line, "amount", nsUris)));
-        const detail = firstByLocal(line, "detail", nsUris) ?? line;
-        const acct = firstByLocal(detail, "account", nsUris) ?? firstByLocal(line, "account", nsUris);
-        const hesap = localText(firstByLocal(acct, "id", nsUris)) || localText(firstByLocal(detail, "accountSub", nsUris));
-        const ad = localText(acct?.getElementsByTagName("*")[1] ?? null);
-        const aciklama = localText(firstByLocal(detail, "comment", nsUris)) || localText(firstByLocal(detail, "detailComment", nsUris));
-        const belge = localText(firstByLocal(detail, "documentNumber", nsUris));
-        const dc = localText(firstByLocal(detail, "debitCreditCode", nsUris)) || localText(firstByLocal(line, "debitCreditCode", nsUris));
-        const borc = dc === "D" || dc === "1" ? amount : 0;
-        const alacak = dc === "C" || dc === "2" ? amount : 0;
-        fis.satirlar.push({ hesap, ad, aciklama, belge, borc, alacak });
-        toplamBorc += borc;
-        toplamAlacak += alacak;
-      }
-      if (fis.satirlar.length > 0) yevmiye.push(fis);
-    }
-  }
-
-  // ledgerTransaction (kebir)
-  const ledger = firstByLocal(root, "ledger", nsUris);
-  if (ledger) {
-    for (const lt of allByLocal(ledger, "ledgerTransaction")) {
-      const tarih = localText(firstByLocal(lt, "enteredDate", nsUris)).slice(0, 10);
-      for (const line of allByLocal(lt, "line")) {
-        const amount = num(localText(firstByLocal(line, "amount", nsUris)));
-        const detail = firstByLocal(line, "detail", nsUris) ?? line;
-        const acct = firstByLocal(detail, "account", nsUris) ?? firstByLocal(line, "account", nsUris);
-        const hesap = localText(firstByLocal(acct, "id", nsUris));
-        const ad = localText(acct?.getElementsByTagName("*")[1] ?? null);
-        const dc = localText(firstByLocal(detail, "debitCreditCode", nsUris)) || localText(firstByLocal(line, "debitCreditCode", nsUris));
-        const borc = dc === "D" || dc === "1" ? amount : 0;
-        const alacak = dc === "C" || dc === "2" ? amount : 0;
-        kebir.push({ yevTarih: tarih, yevNo: "", hesap, ad, aciklama: "", borc, alacak });
-        toplamBorc += borc;
-        toplamAlacak += alacak;
-      }
-    }
-  }
-
-  // Berat: genel bilgi alanları
-  const basliklar: { etiket: string; deger: string }[] = [];
-  const infTanim = [
-    { etiket: "Dönem", locals: ["periodStart", "periodEnd", "period"] },
-    { etiket: "Mükellef VKN", locals: ["taxNumber", "vkn", "entityIdentification"] },
-    { etiket: "Mükellef Unvan", locals: ["entityDescription", "unvan", "companyName"] },
-    { etiket: "Mükellef Adres", locals: ["address", "adres"] },
-    { etiket: "Defter Türü", locals: ["defterTur", "ledgerType"] },
-    { etiket: "Yıl", locals: ["year", "yil"] },
-  ];
-  for (const t of infTanim) {
-    for (const l of t.locals) {
-      const el = firstByLocal(root, l, nsUris);
-      if (el) {
-        const deger = localText(el);
-        if (deger) { basliklar.push({ etiket: t.etiket, deger }); break; }
-      }
-    }
-  }
-  // imza/GIB onay değerleri
-  for (const tag of ["SignatureValue", "hash", "digest", "imzaDegeri"]) {
-    const el = firstByLocal(root, tag, nsUris);
-    if (el) { basliklar.push({ etiket: "İmza / Özet Değer", deger: localText(el).slice(0, 120) }); break; }
-  }
-  if (basliklar.length > 0 || (yevmiye.length === 0 && kebir.length === 0)) {
-    berat = { basliklar };
-  }
-
-  const tur: DefterTuru = yevmiye.length > 0 ? "yevmiye" : kebir.length > 0 ? "kebir" : "berat";
-  return { tur, yevmiye, kebir, berat, toplamBorc, toplamAlacak };
-}
+import { parseDefterXml, type DefterTuru } from "@/lib/edefter/parse";
 
 export function XmlEdefterHesap() {
-  const [tur, setTur] = useState<DefterTuru>("yevmiye");
+  const [tab, setTab] = useState<DefterTuru>("yevmiye");
   const [dosyaAdi, setDosyaAdi] = useState<string | null>(null);
   const [hata, setHata] = useState<string | null>(null);
   const [yukleniyor, setYukleniyor] = useState(false);
@@ -178,6 +25,8 @@ export function XmlEdefterHesap() {
       const p = parseDefterXml(text);
       setParsed(p);
       setDosyaAdi(file.name);
+      setArama("");
+      setTab(p.tur);
     } catch (e) {
       console.error(e);
       setParsed(null);
@@ -242,25 +91,28 @@ export function XmlEdefterHesap() {
           {/* 1. tür seçimi */}
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">1. Defter türünü seçin</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-4">
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
               {([
                 { id: "yevmiye", label: "Yevmiye Defteri" },
                 { id: "kebir", label: "Büyük Defter (Kebir)" },
-                { id: "berat", label: "Berat" },
-                { id: "berat", label: "Defter Raporu" },
-              ] as { id: DefterTuru; label: string }[]).map((t, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setTur(t.id)}
-                  className={cn(
-                    "rounded-lg border px-3 py-2 text-sm transition-colors",
-                    tur === t.id ? "border-foreground bg-foreground text-background" : "hover:bg-muted/50",
-                  )}
-                >
-                  {t.label}
-                </button>
-              ))}
+                { id: "berat", label: "Berat / Defter Raporu" },
+              ] as { id: DefterTuru; label: string }[]).map((t) => {
+                const yok = !!parsed && (t.id === "yevmiye" ? parsed.yevmiye.length === 0 : t.id === "kebir" ? parsed.kebir.length === 0 : false);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={yok}
+                    onClick={() => setTab(t.id)}
+                    className={cn(
+                      "rounded-lg border px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                      tab === t.id && !!parsed ? "border-foreground bg-foreground text-background" : "hover:bg-muted/50",
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -286,7 +138,7 @@ export function XmlEdefterHesap() {
           {hata && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">{hata}</div>}
 
           {parsed && (
-            <Tabs defaultValue={parsed.tur}>
+            <Tabs value={tab} onValueChange={(v) => setTab(v as DefterTuru)}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <TabsList className="print-hide">
                   {parsed.yevmiye.length > 0 && <TabsTrigger value="yevmiye">Yevmiye</TabsTrigger>}
@@ -306,7 +158,7 @@ export function XmlEdefterHesap() {
               {/* Özet */}
               <div className="mt-4 grid gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
                 <div className="bg-card px-4 py-3">
-                  <p className="text-xs text-muted-foreground">{parsed.tur === "yevmiye" ? "Fiş / Kayıt" : "Satır"}</p>
+                  <p className="text-xs text-muted-foreground">{parsed.yevmiye.length > 0 ? "Fiş / Kayıt" : "Satır"}</p>
                   <p className="mt-1 font-mono text-xl font-semibold tabular-nums">{parsed.yevmiye.length > 0 ? parsed.yevmiye.length : parsed.kebir.length || parsed.berat?.basliklar.length || 0}</p>
                 </div>
                 <div className="bg-card px-4 py-3">
@@ -428,7 +280,7 @@ export function XmlEdefterHesap() {
             hiçbir sunucuya yüklenmez (VUK sır saklama ve KVKK uyumlu). Borç/alacak denkliği (borç = alacak)
             fiş bazında kontrol edilebilir.
           </InfoNote>
-          <Button type="button" variant="ghost" size="sm" className="print-hide" onClick={() => { setParsed(null); setDosyaAdi(null); }} disabled={!parsed}>
+          <Button type="button" variant="ghost" size="sm" className="print-hide" onClick={() => { setParsed(null); setDosyaAdi(null); setHata(null); setArama(""); setTab("yevmiye"); }} disabled={!parsed}>
             Temizle
           </Button>
         </div>
