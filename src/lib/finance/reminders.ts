@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
-import { todayIso } from "./format";
-import { formatCurrency } from "./format";
-import { getFinanceData, getTodoReminders, type TodoReminder } from "./store";
+import { todayIso, formatCurrency } from "./format";
+import {
+  getFinanceData,
+  getTodoReminders,
+  subscribeFinanceData,
+  type TodoReminder,
+} from "./store";
 import type { UpcomingPayment } from "./types";
 
 /* ─── Storage Keys ─── */
@@ -13,11 +17,17 @@ const ROUND_STATE_KEY = "mizan-reminder-rounds-v1";
 const URGENT_NOTIFIED_KEY = "mizan-reminder-urgent-v1";
 
 /* ─── Helpers ─── */
+
+/** YYYY-MM-DD tarihini gün sayısına çevirir (yerel saat kayması olmadan). */
+function isoDayNumber(iso: string): number {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return NaN;
+  return Math.round(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
 function daysUntil(dateIso: string): number {
-  const today = new Date(todayIso());
-  const due = new Date(dateIso);
-  const diff = due.getTime() - today.getTime();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  const diff = isoDayNumber(dateIso) - isoDayNumber(todayIso());
+  return Number.isNaN(diff) ? 0 : diff;
 }
 
 function getJsonSet(storageKey: string): Set<string> {
@@ -38,10 +48,12 @@ function saveJsonSet(ids: Set<string>, storageKey: string) {
   }
 }
 
-/** Günlük hatırlatma turları — kullanıcı gün içinde 3 kez hatırlatılır.
- *  Sabit saatler (yerel saat): 12:00, 14:00, 16:00. Uygulama o saatte açık değilse
- *  bir sonraki açılışta ilk fırsatta telafi edilir. */
-export const REMINDER_HOURS = [12, 14, 16] as const;
+/** Günlük hatırlatma turları — çalışma saatlerinde (10:00–18:00) her saat başı
+ *  bir hatırlatma yapılır. Uygulama o saatte açık değilse bir sonraki
+ *  açılışta ilk fırsatta telafi edilir. */
+export const WORK_START_HOUR = 10;
+export const WORK_END_HOUR = 18;
+export const REMINDER_HOURS = [10, 11, 12, 13, 14, 15, 16, 17, 18] as const;
 
 interface RoundState {
   day: string;
@@ -72,6 +84,21 @@ function setRoundState(state: RoundState) {
   }
 }
 
+/* ─── Change Notification ─── */
+
+const changeListeners = new Set<() => void>();
+
+/** Hatırlatma durumu (okundu/kapat/izin) değişince haber verir. */
+export function subscribeReminderChanges(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+function emitReminderChange() {
+  for (const listener of changeListeners) listener();
+}
 
 /* ─── Types ─── */
 export interface PaymentReminder {
@@ -164,7 +191,6 @@ export function getAllReminders(): CombinedReminder[] {
   ];
 
   return combined.sort((a, b) => {
-    // Show non-dismissed first, then by urgency
     if (a.dismissed !== b.dismissed) return a.dismissed ? 1 : -1;
     const order = { overdue: 0, today: 1, tomorrow: 2, soon: 3 };
     return (order[a.urgency] ?? 4) - (order[b.urgency] ?? 4);
@@ -176,66 +202,263 @@ export function getActiveReminders(): CombinedReminder[] {
   return getAllReminders().filter((r) => !r.dismissed);
 }
 
-export function usePaymentReminders(): CombinedReminder[] {
+function reminderSignature(list: CombinedReminder[]): string {
+  return list
+    .map(
+      (r) =>
+        `${r.kind}-${r.id}-${r.urgency}-${r.dismissed ? 1 : 0}-${r.read ? 1 : 0}-${r.message}-${r.amount ?? ""}`,
+    )
+    .join("|");
+}
+
+/** Reaktif hatırlatma listesi: veri, okundu/kapat durumu, gün değişimi ve
+ *  sekmeler arası depolama olaylarında kendini yeniler. */
+export function useReminders(): CombinedReminder[] {
   const [reminders, setReminders] = useState<CombinedReminder[]>(() => getAllReminders());
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setReminders(getAllReminders());
-    }, 60_000);
-    return () => clearInterval(interval);
+    const refresh = () => {
+      const next = getAllReminders();
+      setReminders((prev) =>
+        reminderSignature(prev) === reminderSignature(next) ? prev : next,
+      );
+    };
+    const unsubData = subscribeFinanceData(refresh);
+    const unsubChanges = subscribeReminderChanges(refresh);
+    const interval = setInterval(refresh, 30_000);
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key.startsWith("mizan-")) refresh();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    refresh();
+    return () => {
+      unsubData();
+      unsubChanges();
+      clearInterval(interval);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   return reminders;
 }
 
-export async function requestNotificationPermission(): Promise<boolean> {
-  if (!("Notification" in window)) return false;
-  if (Notification.permission === "granted") return true;
-  if (Notification.permission === "denied") return false;
-  const result = await Notification.requestPermission();
-  return result === "granted";
+export function usePaymentReminders(): CombinedReminder[] {
+  return useReminders();
 }
 
-/** Fire native OS notifications — günde 3 sabit tur (09:00 / 14:00 / 19:00).
- *  Her tur okunmamış + kapatılmamış tüm hatırlatmaları tek özet bildirimle hatırlatır.
- *  Ek olarak, bugün vadesi dolan/gecikmiş kalemler ilk kez ortaya çıktığında tur
- *  beklemeden hemen bildirilir (günde en fazla bir kez acil bildirim).
- */
-export function fireNativeNotifications() {
-  if (!("Notification" in window)) return;
-  if (Notification.permission !== "granted") return;
+/* ─── Permission ─── */
 
-  const reminders = getActiveReminders().filter((r) => !r.read);
-  if (reminders.length === 0) return;
+type DesktopBridge = {
+  notify?: (payload: {
+    title: string;
+    body: string;
+    tag?: string;
+    route?: string;
+  }) => Promise<boolean>;
+};
 
-  const today = todayIso();
-  const state = getRoundState();
-  const roundsDone = state.day === today ? state.round : 0;
+function getDesktopBridge(): DesktopBridge | undefined {
+  if (typeof window === "undefined") return undefined;
+  const bridge = (window as unknown as { mizanBridge?: DesktopBridge }).mizanBridge;
+  return bridge && typeof bridge.notify === "function" ? bridge : undefined;
+}
 
-  // Vadesi gelen turlar: saat 09/14/19'u geçtiyse o tur yapılmalı
-  const nowHour = new Date().getHours();
-  const dueRounds = REMINDER_HOURS.filter((h) => nowHour >= h).length;
-  const roundDue = dueRounds > roundsDone;
+export type NotificationPermissionState = "unsupported" | "default" | "granted" | "denied";
 
-  // Acil kalem: bugün vadesi dolan/gecikmiş ve bugün henüz bildirilmemiş
-  const urgentNotified = getJsonSet(URGENT_NOTIFIED_KEY);
-  const urgent = reminders.filter(
-    (r) =>
-      (r.urgency === "today" || r.urgency === "overdue") &&
-      !urgentNotified.has(`${r.kind}-${r.id}-${today}`),
+export function getNotificationPermissionState(): NotificationPermissionState {
+  if (getDesktopBridge()) return "granted";
+  if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+  return Notification.permission as NotificationPermissionState;
+}
+
+export async function requestNotificationPermission(): Promise<boolean> {
+  if (getDesktopBridge()) return true;
+  if (typeof window === "undefined" || !("Notification" in window)) return false;
+  if (Notification.permission === "granted") return true;
+  if (Notification.permission === "denied") return false;
+  try {
+    const result = await Notification.requestPermission();
+    return result === "granted";
+  } catch {
+    return false;
+  }
+}
+
+/** Bildirim iznini sayfa açılışında sormadan kontrol eder. İzin istenmez;
+ *  izin yalnızca kullanıcı "Aç" düğmesine bastığında istenir. */
+export async function ensureNotificationPermission(): Promise<boolean> {
+  return getNotificationPermissionState() === "granted";
+}
+
+/** İzin durumunu izler; kullanıcı izni sonradan değiştirirse ekran güncellenir. */
+export function useNotificationPermission(): {
+  permission: NotificationPermissionState;
+  request: () => Promise<boolean>;
+} {
+  const [permission, setPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermissionState(),
   );
 
-  if (!roundDue && urgent.length === 0) return;
+  useEffect(() => {
+    const refresh = () => setPermission(getNotificationPermissionState());
+    let permissionStatus: PermissionStatus | null = null;
+    let cancelled = false;
 
-  const fresh = roundDue ? reminders : urgent;
+    if (
+      !getDesktopBridge() &&
+      typeof navigator !== "undefined" &&
+      "permissions" in navigator
+    ) {
+      navigator.permissions
+        .query({ name: "notifications" as PermissionName })
+        .then((status) => {
+          if (cancelled) return;
+          permissionStatus = status;
+          status.onchange = refresh;
+          refresh();
+        })
+        .catch(() => {
+          /* permissions API desteklenmiyor */
+        });
+    }
 
-  // Tek özet bildirimi gönder (Windows bildirim ekranını doldurmasın)
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    refresh();
+    return () => {
+      cancelled = true;
+      if (permissionStatus) permissionStatus.onchange = null;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
+  const request = async () => {
+    const granted = await requestNotificationPermission();
+    setPermission(getNotificationPermissionState());
+    return granted;
+  };
+
+  return { permission, request };
+}
+
+/* ─── Native Notification Delivery ─── */
+
+function navigateToRoute(route: string) {
+  window.dispatchEvent(new CustomEvent("mizan:navigate", { detail: route }));
+}
+
+async function deliverNotification(payload: {
+  title: string;
+  body: string;
+  tag: string;
+  route: string;
+}): Promise<boolean> {
+  const bridge = getDesktopBridge();
+  if (bridge?.notify) {
+    try {
+      const ok = await bridge.notify({
+        title: payload.title,
+        body: payload.body,
+        tag: payload.tag,
+        route: payload.route,
+      });
+      return ok !== false;
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof window === "undefined" || !("Notification" in window)) return false;
+  if (Notification.permission !== "granted") return false;
+  try {
+    const notification = new Notification(payload.title, {
+      body: payload.body,
+      icon: "/favicon.ico",
+      tag: payload.tag,
+    });
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+      navigateToRoute(payload.route);
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ─── Fire Native Notifications ─── */
+
+let firing = false;
+
+/** Fire native OS notifications — çalışma saatlerinde (10:00–18:00) her saat başı
+ *  bir tur. Her tur, kapatılmamış tüm hatırlatmaları tek özet bildirimle hatırlatır
+ *  (okundu işaretlemek saatlik hatırlatmayı durdurmaz; kapatmak durdurur).
+ *  Bugün vadesi dolan/gecikmiş kalemler ise tur beklemeden ayrı bir bildirimle
+ *  haber verilir. Bildirim başarısız olursa durum işaretlenmez; sonraki turda
+ *  yeniden denenir. Aynı anda iki kez çalışmaz. */
+export async function fireNativeNotifications(): Promise<void> {
+  if (firing) return;
+  if (getNotificationPermissionState() !== "granted") return;
+
+  firing = true;
+  try {
+    const reminders = getActiveReminders();
+    if (reminders.length === 0) return;
+
+    const today = todayIso();
+    const state = getRoundState();
+    const roundsDone = state.day === today ? state.round : 0;
+
+    const nowHour = new Date().getHours();
+    const dueRounds = REMINDER_HOURS.filter((h) => nowHour >= h).length;
+    const roundDue = dueRounds > roundsDone;
+
+    const urgentNotified = getJsonSet(URGENT_NOTIFIED_KEY);
+    const urgent = reminders.filter(
+      (r) =>
+        (r.urgency === "today" || r.urgency === "overdue") &&
+        !urgentNotified.has(`${r.kind}-${r.id}-${today}`),
+    );
+
+    if (!roundDue && urgent.length === 0) return;
+
+    const fresh = roundDue ? reminders : urgent;
+    const { title, body } = buildSummary(fresh);
+    const hasPayment = fresh.some((r) => r.kind === "payment");
+    const route = hasPayment ? "/odemeler" : "/gorevler";
+    const tag = roundDue
+      ? `mizan-round-${today}-${dueRounds}`
+      : `mizan-urgent-${today}`;
+
+    const delivered = await deliverNotification({ title, body, tag, route });
+    if (!delivered) return;
+
+    if (roundDue) setRoundState({ day: today, round: dueRounds });
+    if (urgent.length > 0) {
+      for (const r of urgent) urgentNotified.add(`${r.kind}-${r.id}-${today}`);
+      saveJsonSet(urgentNotified, URGENT_NOTIFIED_KEY);
+    }
+  } finally {
+    firing = false;
+  }
+}
+
+function buildSummary(fresh: CombinedReminder[]): { title: string; body: string } {
   const payments = fresh.filter((r) => r.kind === "payment");
   const tasks = fresh.filter((r) => r.kind === "task");
   const parts: string[] = [];
   if (payments.length > 0) parts.push(`${payments.length} ödeme`);
   if (tasks.length > 0) parts.push(`${tasks.length} görev`);
+
   const first = fresh[0];
   const title =
     fresh.length === 1
@@ -261,47 +484,17 @@ export function fireNativeNotifications() {
     if (extra > 0) body += `\n+${extra} kalem daha…`;
   }
 
-  try {
-    new Notification(title, {
-      body,
-      icon: "/favicon.ico",
-      tag: `mizan-reminder-${today}-${roundsDone + 1}`,
-    });
-  } catch {
-    /* bildirim servisi hâlâ izinli değilse sessizce geç */
-  }
-
-  // Tur ve acil kayıtlarını işaretle
-  if (roundDue) setRoundState({ day: today, round: dueRounds });
-  for (const r of urgent) {
-    urgentNotified.add(`${r.kind}-${r.id}-${today}`);
-  }
-  if (urgent.length > 0) saveJsonSet(urgentNotified, URGENT_NOTIFIED_KEY);
+  return { title, body };
 }
 
 /* ─── Dismiss / Read / Clear ─── */
-
-/**
- * Bildirim izni verilmemişse sessizce ister. Uygulama ilk açılışında çağrılır;
- * tarayıcı/Electron izin penceresini gösterir, kullanıcı verirse bildirimler akmaya başlar.
- */
-export async function ensureNotificationPermission(): Promise<boolean> {
-  if (!("Notification" in window)) return false;
-  if (Notification.permission === "granted") return true;
-  if (Notification.permission === "denied") return false;
-  try {
-    const result = await Notification.requestPermission();
-    return result === "granted";
-  } catch {
-    return false;
-  }
-}
 
 /** Dismiss a single reminder (hide from list) */
 export function dismissReminder(kind: "payment" | "task", id: string) {
   const dismissed = getJsonSet(DISMISSED_KEY);
   dismissed.add(`${kind}-${id}`);
   saveJsonSet(dismissed, DISMISSED_KEY);
+  emitReminderChange();
 }
 
 /** Restore a dismissed reminder */
@@ -309,6 +502,7 @@ export function restoreReminder(kind: "payment" | "task", id: string) {
   const dismissed = getJsonSet(DISMISSED_KEY);
   dismissed.delete(`${kind}-${id}`);
   saveJsonSet(dismissed, DISMISSED_KEY);
+  emitReminderChange();
 }
 
 /** Mark reminder as read */
@@ -316,6 +510,7 @@ export function markAsRead(kind: "payment" | "task", id: string) {
   const read = getJsonSet(READ_KEY);
   read.add(`${kind}-${id}`);
   saveJsonSet(read, READ_KEY);
+  emitReminderChange();
 }
 
 /** Mark all as read */
@@ -328,6 +523,7 @@ export function markAllAsRead() {
     }
   }
   saveJsonSet(read, READ_KEY);
+  emitReminderChange();
 }
 
 /** Dismiss all */
@@ -338,11 +534,13 @@ export function dismissAll() {
     dismissed.add(`${r.kind}-${r.id}`);
   }
   saveJsonSet(dismissed, DISMISSED_KEY);
+  emitReminderChange();
 }
 
 /** Restore all dismissed */
 export function restoreAll() {
   saveJsonSet(new Set(), DISMISSED_KEY);
+  emitReminderChange();
 }
 
 /** Clear all notification tracking */
@@ -359,6 +557,7 @@ export function clearAllNotificationData() {
   } catch {
     /* temizlik hatası kritik değil */
   }
+  emitReminderChange();
 }
 
 export { getJsonSet as getNotifiedIds, saveJsonSet as saveNotifiedIds };

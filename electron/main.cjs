@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain } = require("electron");
+const { app, BrowserWindow, shell, ipcMain, Notification, Tray, Menu, nativeImage } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
@@ -60,7 +60,59 @@ function fetchJson(url, headers) {
   });
 }
 
+// Windows'ta bildirimlerin doğru uygulama adıyla görünmesi için kimlik gerekir.
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.mizan.muhasebe");
+}
+
 ipcMain.handle("app:get-version", () => app.getVersion());
+
+let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let hideNoticeShown = false;
+
+function showMainWindow() {
+  const win = mainWindow || BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// Yerel bildirimler ana süreçten gönderilir. Windows'ta bildirim merkezinde
+// kalıcı olur, tıklanınca pencere öne gelir ve ilgili sayfa açılır.
+const recentNotificationTags = new Map();
+ipcMain.handle("notify:show", (_event, payload) => {
+  if (!Notification.isSupported() || !payload || !payload.title) return false;
+  try {
+    const tag = String(payload.tag || payload.title);
+    const now = Date.now();
+    const last = recentNotificationTags.get(tag);
+    if (last && now - last < 5000) return true; // kısa süreli tekrarı engelle
+    recentNotificationTags.set(tag, now);
+    if (recentNotificationTags.size > 50) {
+      for (const [key, time] of recentNotificationTags) {
+        if (now - time > 60000) recentNotificationTags.delete(key);
+      }
+    }
+
+    const notification = new Notification({
+      title: String(payload.title),
+      body: String(payload.body || ""),
+    });
+    notification.on("click", () => {
+      const win = mainWindow || BrowserWindow.getAllWindows()[0];
+      if (!win) return;
+      showMainWindow();
+      if (payload.route) win.webContents.send("notify:navigate", String(payload.route));
+    });
+    notification.show();
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 /**
  * TCMB günlük kur XML'ini ana süreçte çeker (renderer'da CORS engellenir,
@@ -235,12 +287,36 @@ function createWindow(baseUrl) {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, "preload.cjs"),
+      // Pencere gizli/tepsi durumundayken de saatlik hatırlatma zamanlayıcısı çalışsın
+      backgroundThrottling: false,
     },
     autoHideMenuBar: true,
     show: false,
   });
 
+  mainWindow = win;
   win.loadURL(baseUrl);
+
+  // Kapat düğmesi uygulamayı kapatmaz; pencereyi tepsiye gizler ve hatırlatmalar
+  // arka planda çalışmaya devam eder. Gerçek çıkış tepsi menüsündedir.
+  win.on("close", (event) => {
+    if (isQuitting || !tray) return;
+    event.preventDefault();
+    win.hide();
+    if (!hideNoticeShown && Notification.isSupported()) {
+      hideNoticeShown = true;
+      try {
+        const info = new Notification({
+          title: "Mizan arka planda çalışıyor",
+          body: "Hatırlatmalar 10:00–18:00 arası her saat başı gelir. Çıkmak için tepsi simgesini kullanın.",
+        });
+        info.on("click", showMainWindow);
+        info.show();
+      } catch {
+        /* bildirim gösterilemezse sessizce geç */
+      }
+    }
+  });
 
   win.once("ready-to-show", () => {
     win.show();
@@ -262,7 +338,52 @@ function createWindow(baseUrl) {
   return win;
 }
 
+// Tek kopya: uygulama zaten çalışıyorsa ikinci kez açılmaz, mevcut pencere öne gelir.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showMainWindow());
+}
+
+function createTray() {
+  try {
+    const iconPath = path.join(__dirname, "tray.png");
+    let icon = nativeImage.createFromPath(iconPath);
+    if (icon.isEmpty()) {
+      icon = nativeImage.createEmpty();
+    }
+    tray = new Tray(icon);
+    tray.setToolTip("Mizan — arka planda çalışıyor · Hatırlatmalar 10:00–18:00");
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: "Mizan'ı Aç", click: () => showMainWindow() },
+        { type: "separator" },
+        {
+          label: "Çıkış",
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ]),
+    );
+    tray.on("click", () => showMainWindow());
+    tray.on("double-click", () => showMainWindow());
+  } catch {
+    // Tepsi oluşturulamazsa uygulama normal pencere davranışıyla çalışır.
+    tray = null;
+  }
+}
+
+// Uygulama tamamen kapanırken (tepsi → Çıkış) sunucuyu kapat.
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+
 app.whenReady().then(async () => {
+  if (!gotSingleInstanceLock) return;
+
   // Ensure userData directory exists
   const userDataPath = app.getPath("userData");
   if (!fs.existsSync(userDataPath)) {
@@ -272,11 +393,14 @@ app.whenReady().then(async () => {
   const { server, port } = await createServer();
   const baseUrl = `http://127.0.0.1:${port}`;
   createWindow(baseUrl);
+  createTray();
 
-  // Cleanup on exit
+  // Tepsi varken pencere kapansa da uygulama arka planda kalır.
   app.on("window-all-closed", () => {
-    if (server) server.close();
-    app.quit();
+    if (!tray) {
+      if (server) server.close();
+      app.quit();
+    }
   });
 });
 
@@ -284,5 +408,7 @@ app.on("activate", async () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     const { server, port } = await createServer();
     createWindow(`http://127.0.0.1:${port}`);
+  } else {
+    showMainWindow();
   }
 });

@@ -1,8 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { formatTRY } from "@/lib/finance/format";
 import {
-  getAllReminders,
-  requestNotificationPermission,
+  useReminders,
+  useNotificationPermission,
+  fireNativeNotifications,
   dismissReminder,
   restoreReminder,
   markAsRead,
@@ -31,7 +32,6 @@ import {
 } from "lucide-react";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useNavigate } from "react-router";
-import { fireNativeNotifications, ensureNotificationPermission } from "@/lib/finance/reminders";
 
 /* ─── Urgency Styling ─── */
 function urgencyBadge(urgency: CombinedReminder["urgency"]) {
@@ -76,14 +76,15 @@ function urgencyLabel(urgency: CombinedReminder["urgency"]) {
 type TabFilter = "all" | "payment" | "task";
 
 export function NotificationCenter() {
-  const reminders = getAllReminders();
+  const reminders = useReminders();
+  const { permission, request: requestPermission } = useNotificationPermission();
   const [isOpen, setIsOpen] = useState(false);
   const [tab, setTab] = useState<TabFilter>("all");
-  const [notifEnabled, setNotifEnabled] = useState(
-    () => typeof Notification !== "undefined" && Notification.permission === "granted",
-  );
   const navigate = useNavigate();
   const panelRef = useRef<HTMLDivElement>(null);
+
+  const notifEnabled = permission === "granted";
+  const notifBlocked = permission === "denied";
 
   const activeReminders = reminders.filter((r) => !r.dismissed);
   const dismissedReminders = reminders.filter((r) => r.dismissed);
@@ -92,61 +93,59 @@ export function NotificationCenter() {
   const unreadCount = activeReminders.filter((r) => !r.read).length;
   const totalCount = activeReminders.length;
 
-  // Uygulama açılışında izni sessizce iste, ardından hatırlatma turlarını başlat.
-  // fireNativeNotifications günde 3 sabit turda (12:00 / 14:00 / 16:00) hatırlatır;
-  // acil kalemler (bugün vadesi dolan/gecikmiş) turu beklemeden bildirilir.
+  // Hatırlatma turlarını başlat. İzin açılışta istenmez; kullanıcı panelden açar.
+  // fireNativeNotifications çalışma saatlerinde (10:00–18:00) her saat başı
+  // hatırlatır; acil kalemler (bugün vadesi dolan/gecikmiş) turu beklemeden bildirilir.
   useEffect(() => {
-    let cancelled = false;
-    const boot = async () => {
-      await ensureNotificationPermission();
-      if (!cancelled) fireNativeNotifications();
+    if (!notifEnabled) return;
+    void fireNativeNotifications();
+    const interval = setInterval(() => {
+      void fireNativeNotifications();
+    }, 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void fireNativeNotifications();
     };
-    boot();
-    const interval = setInterval(fireNativeNotifications, 60 * 1000);
+    const onFocus = () => void fireNativeNotifications();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
     return () => {
-      cancelled = true;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
     };
-  }, []);
+  }, [notifEnabled]);
 
   const filteredReminders = showDismissed
     ? dismissedReminders.filter((r) => tab === "all" || r.kind === tab)
     : activeReminders.filter((r) => tab === "all" || r.kind === tab);
 
   const handleEnableNotifications = useCallback(async () => {
-    const granted = await requestNotificationPermission();
-    setNotifEnabled(granted);
-  }, []);
+    const granted = await requestPermission();
+    if (granted) void fireNativeNotifications();
+  }, [requestPermission]);
 
   const handleDismiss = useCallback((kind: "payment" | "task", id: string) => {
     dismissReminder(kind, id);
-    // Force re-render by updating state
-    setIsOpen((prev) => prev);
   }, []);
 
   const handleRestore = useCallback((kind: "payment" | "task", id: string) => {
     restoreReminder(kind, id);
-    setIsOpen((prev) => prev);
   }, []);
 
   const handleRead = useCallback((kind: "payment" | "task", id: string) => {
     markAsRead(kind, id);
-    setIsOpen((prev) => prev);
   }, []);
 
   const handleReadAll = useCallback(() => {
     markAllAsRead();
-    setIsOpen((prev) => prev);
   }, []);
 
   const handleDismissAll = useCallback(() => {
     dismissAll();
-    setIsOpen((prev) => prev);
   }, []);
 
   const handleRestoreAll = useCallback(() => {
     restoreAll();
-    setIsOpen((prev) => prev);
   }, []);
 
   const handleNavigate = useCallback(
@@ -158,7 +157,7 @@ export function NotificationCenter() {
     [navigate],
   );
 
-  // Close on outside click
+  // Close on outside click or Escape
   useEffect(() => {
     if (!isOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
@@ -166,8 +165,15 @@ export function NotificationCenter() {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsOpen(false);
+    };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, [isOpen]);
 
   return (
@@ -191,7 +197,7 @@ export function NotificationCenter() {
 
       {/* Panel */}
       {isOpen && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-[380px] overflow-hidden rounded-xl border border-border/60 bg-card shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200">
+        <div className="absolute right-0 top-full z-50 mt-2 w-[380px] max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border/60 bg-card shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200">
           {/* Header */}
           <div className="border-b border-border/50 px-4 py-3">
             <div className="flex items-center justify-between">
@@ -265,22 +271,26 @@ export function NotificationCenter() {
           </div>
 
           {/* Notification Permission Banner */}
-          {!notifEnabled && (
+          {!notifEnabled && permission !== "unsupported" && (
             <div className="border-b border-border/50 bg-muted/20 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <BellOff className="size-3.5 shrink-0 text-muted-foreground" />
                 <p className="flex-1 text-[11px] text-muted-foreground">
-                  OS bildirimleri kapalı. Açmak ister misiniz?
+                  {notifBlocked
+                    ? "Sistem bildirimleri tarayıcıda engellenmiş. Adres çubuğundan izin verin."
+                    : "Sistem bildirimleri kapalı. Açmak ister misiniz?"}
                 </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-6 gap-1 text-[11px]"
-                  onClick={handleEnableNotifications}
-                >
-                  Aç
-                </Button>
+                {!notifBlocked && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 gap-1 text-[11px]"
+                    onClick={handleEnableNotifications}
+                  >
+                    Aç
+                  </Button>
+                )}
               </div>
             </div>
           )}
@@ -389,7 +399,7 @@ export function NotificationCenter() {
                     </div>
 
                     {/* Action buttons */}
-                    <div className="flex shrink-0 flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex shrink-0 flex-col gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
                       {!reminder.read && (
                         <Button
                           type="button"

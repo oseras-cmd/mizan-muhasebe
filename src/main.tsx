@@ -3,7 +3,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { VlyToolbar } from "../vly-toolbar-readonly.tsx";
 import React, { StrictMode, useEffect, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import "./index.css";
 import { initTheme } from "@/lib/finance/theme";
 import { UpdateChecker } from "./components/UpdateChecker";
@@ -90,6 +90,23 @@ class RootErrorBoundary extends React.Component<
 
 function RouteSyncer() {
   const location = useLocation();
+  const navigate = useNavigate();
+
+  // Bildirime tıklanınca ilgili sayfayı aç (web ve masaüstü).
+  useEffect(() => {
+    const handleNavigate = (event: Event) => {
+      const route = (event as CustomEvent<unknown>).detail;
+      if (typeof route === "string" && route.startsWith("/")) navigate(route);
+    };
+    window.addEventListener("mizan:navigate", handleNavigate);
+    const bridge = (
+      window as unknown as { mizanBridge?: { onNavigate?: (cb: (r: string) => void) => void } }
+    ).mizanBridge;
+    bridge?.onNavigate?.((route) => {
+      window.dispatchEvent(new CustomEvent("mizan:navigate", { detail: route }));
+    });
+    return () => window.removeEventListener("mizan:navigate", handleNavigate);
+  }, [navigate]);
   useEffect(() => {
     window.parent.postMessage(
       { type: "iframe-route-change", path: location.pathname },

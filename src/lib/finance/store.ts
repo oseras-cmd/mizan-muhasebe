@@ -121,6 +121,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** Finans verisi değişince haber verir (React dışı dinleyiciler için). */
+export function subscribeFinanceData(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
 function emit() {
   for (const listener of listeners) listener();
 }
