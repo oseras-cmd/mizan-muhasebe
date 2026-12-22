@@ -59,6 +59,7 @@ import {
   MonitorCheck,
   Moon,
   Package,
+  Power,
   RotateCcw,
   Save,
   Shield,
@@ -119,6 +120,46 @@ export default function Ayarlar() {
   // Güncelleme kontrolü
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  // Windows başlangıcında otomatik çalıştırma (yalnızca EXE'de)
+  const desktopBridge = typeof window !== "undefined" ? window.mizanBridge : undefined;
+  const [autoLaunch, setAutoLaunch] = useState<{ available: boolean; enabled: boolean } | null>(
+    null,
+  );
+  const [autoLaunchBusy, setAutoLaunchBusy] = useState(false);
+
+  useEffect(() => {
+    if (!desktopBridge?.getAutoLaunch) return;
+    let active = true;
+    void desktopBridge
+      .getAutoLaunch()
+      .then((state) => {
+        if (active) setAutoLaunch(state);
+      })
+      .catch(() => {
+        if (active) setAutoLaunch({ available: false, enabled: false });
+      });
+    desktopBridge.onAutoLaunchChanged?.((state) => setAutoLaunch(state));
+    return () => {
+      active = false;
+    };
+  }, [desktopBridge]);
+
+  const handleToggleAutoLaunch = async () => {
+    if (!desktopBridge?.setAutoLaunch || !autoLaunch?.available) return;
+    setAutoLaunchBusy(true);
+    try {
+      const next = await desktopBridge.setAutoLaunch(!autoLaunch.enabled);
+      setAutoLaunch(next);
+      toast.success(
+        next.enabled
+          ? "Mizan Windows başlangıcında açılıp arka planda çalışacak."
+          : "Windows başlangıcında açılma kapatıldı.",
+      );
+    } finally {
+      setAutoLaunchBusy(false);
+    }
+  };
 
   // Refresh backup info periodically
   useEffect(() => {
@@ -888,6 +929,56 @@ export default function Ayarlar() {
             </p>
           </div>
         </section>
+
+        {/* Windows başlangıcı */}
+        {desktopBridge?.getAutoLaunch && (
+          <section className="mt-6 rounded-lg border bg-card">
+            <header className="flex items-center gap-3 border-b border-border/70 px-5 py-4">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
+                <Power className="size-4 text-muted-foreground" />
+              </div>
+              <div className="flex-1">
+                <h2 className="text-sm font-semibold text-foreground">
+                  Windows Başlangıcında Çalıştır
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Windows açıldığında Mizan gizli olarak başlar; hatırlatmalar arka
+                  planda çalışır
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(autoLaunch?.enabled)}
+                aria-label="Windows başlangıcında çalıştır"
+                disabled={autoLaunchBusy || !autoLaunch?.available}
+                onClick={() => void handleToggleAutoLaunch()}
+                className={cn(
+                  "relative h-6 w-11 rounded-full transition-colors disabled:opacity-50",
+                  autoLaunch?.enabled ? "bg-foreground" : "bg-muted",
+                )}
+              >
+                <span
+                  className={cn(
+                    "absolute top-0.5 left-0.5 size-5 rounded-full bg-background shadow transition-transform",
+                    autoLaunch?.enabled && "translate-x-5",
+                  )}
+                />
+              </button>
+            </header>
+            <div className="px-5 py-4">
+              <p className="text-xs text-muted-foreground">
+                {autoLaunch === null
+                  ? "Durum okunuyor…"
+                  : autoLaunch.available
+                    ? autoLaunch.enabled
+                      ? "Açık — Mizan her Windows açılışında tepsiye küçültülmüş olarak başlar."
+                      : "Kapalı — Mizan yalnızca siz açtığınızda başlar."
+                    : "Bu özellik yalnızca Windows'taki EXE sürümünde kullanılabilir."}
+              </p>
+            </div>
+          </section>
+        )}
 
         {/* Tema */}
         <section className="mt-6 rounded-lg border bg-card">

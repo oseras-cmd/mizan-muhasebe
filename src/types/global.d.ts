@@ -11,6 +11,10 @@ declare global {
       checkUpdates: () => Promise<unknown>;
       /** TCMB günlük kur XML'ini ana süreç üzerinden çeker */
       fetchTcmb: () => Promise<{ ok: boolean; xml?: string; error?: string }>;
+      /** Windows başlangıcında otomatik çalıştırma */
+      getAutoLaunch?: () => Promise<{ available: boolean; enabled: boolean }>;
+      setAutoLaunch?: (enabled: boolean) => Promise<{ available: boolean; enabled: boolean }>;
+      onAutoLaunchChanged?: (cb: (state: { available: boolean; enabled: boolean }) => void) => void;
     };
   }
 }

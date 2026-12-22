@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld("mizanBridge", {
   onNavigate: (cb) => {
     ipcRenderer.on("notify:navigate", (_event, route) => cb(route));
   },
+  /** Windows başlangıcında otomatik çalıştırma durumu */
+  getAutoLaunch: () => ipcRenderer.invoke("app:get-auto-launch"),
+  setAutoLaunch: (enabled) => ipcRenderer.invoke("app:set-auto-launch", Boolean(enabled)),
+  onAutoLaunchChanged: (cb) => {
+    ipcRenderer.on("app:auto-launch-changed", (_event, state) => cb(state));
+  },
 });
 
 // Sync sürümü ana süreçten al ve window.mizanVersion'a yaz

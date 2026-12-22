@@ -72,6 +72,63 @@ let tray = null;
 let isQuitting = false;
 let hideNoticeShown = false;
 
+// Windows başlangıcında otomatik çalıştırma (portable exe dahil).
+const AUTO_LAUNCH_SUPPORTED = process.platform === "win32";
+const START_HIDDEN = process.argv.includes("--hidden");
+
+function loginTarget() {
+  // Portable exe geçici klasöre açılır; gerçek exe yolu PORTABLE_EXECUTABLE_FILE'da olur.
+  const portableExe = process.env.PORTABLE_EXECUTABLE_FILE;
+  return { path: portableExe || process.execPath, args: ["--hidden"] };
+}
+
+function getAutoLaunchState() {
+  if (!AUTO_LAUNCH_SUPPORTED || !app.isPackaged) {
+    return { available: false, enabled: false };
+  }
+  try {
+    const target = loginTarget();
+    const settings = app.getLoginItemSettings({ path: target.path, args: target.args });
+    return { available: true, enabled: Boolean(settings.openAtLogin) };
+  } catch {
+    return { available: false, enabled: false };
+  }
+}
+
+function setAutoLaunchState(enabled) {
+  if (!AUTO_LAUNCH_SUPPORTED || !app.isPackaged) {
+    return { available: false, enabled: false };
+  }
+  try {
+    const target = loginTarget();
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: target.path,
+      args: target.args,
+    });
+  } catch {
+    // ignore
+  }
+  return getAutoLaunchState();
+}
+
+function sendAutoLaunchState(state) {
+  try {
+    const win = mainWindow || BrowserWindow.getAllWindows()[0];
+    if (win && !win.isDestroyed()) win.webContents.send("app:auto-launch-changed", state);
+  } catch {
+    // ignore
+  }
+}
+
+ipcMain.handle("app:get-auto-launch", () => getAutoLaunchState());
+ipcMain.handle("app:set-auto-launch", (_event, enabled) => {
+  const state = setAutoLaunchState(enabled);
+  buildTrayMenu();
+  sendAutoLaunchState(state);
+  return state;
+});
+
 function showMainWindow() {
   const win = mainWindow || BrowserWindow.getAllWindows()[0];
   if (!win) return;
@@ -319,7 +376,8 @@ function createWindow(baseUrl) {
   });
 
   win.once("ready-to-show", () => {
-    win.show();
+    // Windows başlangıcında --hidden ile açılırsa pencere gizli kalır, tepsi çalışır.
+    if (!START_HIDDEN) win.show();
   });
 
   // Open external links in system browser — yalnızca http(s) protokolleri
@@ -346,6 +404,36 @@ if (!gotSingleInstanceLock) {
   app.on("second-instance", () => showMainWindow());
 }
 
+function buildTrayMenu() {
+  if (!tray) return;
+  const auto = getAutoLaunchState();
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Mizan'ı Aç", click: () => showMainWindow() },
+      { type: "separator" },
+      {
+        label: "Windows başlangıcında çalıştır",
+        type: "checkbox",
+        checked: auto.enabled,
+        enabled: auto.available,
+        click: (menuItem) => {
+          const state = setAutoLaunchState(menuItem.checked);
+          buildTrayMenu();
+          sendAutoLaunchState(state);
+        },
+      },
+      { type: "separator" },
+      {
+        label: "Çıkış",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
 function createTray() {
   try {
     const iconPath = path.join(__dirname, "tray.png");
@@ -355,19 +443,7 @@ function createTray() {
     }
     tray = new Tray(icon);
     tray.setToolTip("Mizan — arka planda çalışıyor · Hatırlatmalar 10:00–18:00");
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Mizan'ı Aç", click: () => showMainWindow() },
-        { type: "separator" },
-        {
-          label: "Çıkış",
-          click: () => {
-            isQuitting = true;
-            app.quit();
-          },
-        },
-      ]),
-    );
+    buildTrayMenu();
     tray.on("click", () => showMainWindow());
     tray.on("double-click", () => showMainWindow());
   } catch {
