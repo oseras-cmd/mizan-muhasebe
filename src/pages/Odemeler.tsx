@@ -176,6 +176,7 @@ export default function Odemeler() {
     id: string;
   } | null>(null);
   const [partialAmount, setPartialAmount] = useState(0);
+  const [showPayAllConfirm, setShowPayAllConfirm] = useState(false);
 
   /* Düzenleme formu */
   const [editLabel, setEditLabel] = useState("");
@@ -328,6 +329,26 @@ export default function Odemeler() {
   const overdueAmounts = sumByCurrency(overdue, (p) => p.amount);
   const queuedAmounts = sumByCurrency(queuedPayments, (p) => p.amount - (p.paidAmount ?? 0));
 
+  /* Henüz tam ödenmemiş kuyruk kalemleri (Tümünü Öde için) */
+  const payableQueued = queuedPayments.filter((p) => (p.paidAmount ?? 0) < p.amount);
+
+  /* Kuyruk sırasına göre kümülatif tutar (TL karşılığı) ve elindeki paranın yeterliliği */
+  const queueCardInfo = useMemo(() => {
+    let cumulativeTry = 0;
+    return queuedPayments.map((payment) => {
+      const remaining = payment.amount - (payment.paidAmount ?? 0);
+      const cur = payment.currency ?? "TRY";
+      const r = cur === "TRY" ? undefined : ratesByCode[cur];
+      const rate = r ? (r.forexBuying + r.forexSelling) / 2 / r.unit : 1;
+      cumulativeTry += remaining * rate;
+      return {
+        payment,
+        cumulativeTry,
+        covered: cumulativeTry <= cashOnHand + 0.005,
+      };
+    });
+  }, [queuedPayments, ratesByCode, cashOnHand]);
+
   const renderBreakdownLines = (breakdown: CurrencySum[], valueClass: string) => {
     const rows = breakdown.length > 0 ? breakdown : [{ currency: "TRY" as PaymentCurrency, total: 0 }];
     return (
@@ -408,6 +429,16 @@ export default function Odemeler() {
     deleteUpcomingPayment(paymentId);
     setConfirming(null);
     toast.success(`"${payment?.label}" listeden kaldırıldı.`);
+  };
+
+  /* Kuyruktaki tüm ödemeleri sırayla tam ödendi olarak işaretler */
+  const handlePayAllQueued = () => {
+    const ids = payableQueued.map((p) => p.id);
+    ids.forEach((id) => completeUpcomingPayment(id));
+    setShowPayAllConfirm(false);
+    if (ids.length > 0) {
+      toast.success(`${ids.length} ödeme ödendi olarak işaretlendi.`);
+    }
   };
 
   const startEdit = (paymentId: string) => {
@@ -753,7 +784,13 @@ export default function Odemeler() {
     return (
       <li
         key={payment.id}
-        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+        draggable
+        onDragStart={(e) => handleDragStartFromList(e, payment.id)}
+        onDragEnd={() => setDragId(null)}
+        className={cn(
+          "flex cursor-grab flex-col gap-3 px-5 py-4 transition-colors active:cursor-grabbing sm:flex-row sm:items-start sm:justify-between sm:gap-4",
+          dragId === payment.id && "opacity-40",
+        )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <div className={cn(
@@ -992,6 +1029,17 @@ export default function Odemeler() {
                     {formatCurrency(Math.abs(queueAfter), "TRY")}
                   </span>
                 </span>
+                {payableQueued.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 gap-1.5 text-sm font-semibold"
+                    onClick={() => setShowPayAllConfirm(true)}
+                  >
+                    <Check className="size-4" />
+                    Tümünü Öde
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="ghost"
@@ -1016,7 +1064,7 @@ export default function Odemeler() {
               </div>
             ) : (
               <ul className="flex flex-wrap gap-2.5">
-                {queuedPayments.map((payment) => {
+                {queueCardInfo.map(({ payment, cumulativeTry, covered }) => {
                   const cur = payment.currency ?? "TRY";
                   const remaining = payment.amount - (payment.paidAmount ?? 0);
                   return (
@@ -1055,6 +1103,26 @@ export default function Odemeler() {
                           )}
                           {payment.paidAmount && payment.paidAmount > 0 ? <span>kısmi</span> : null}
                         </p>
+                        {cashOnHand > 0 && (
+                          <p className="mt-1">
+                            {covered ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-600"
+                                title="Bu kaleme kadar elindeki para yeter."
+                              >
+                                ✓ Yeterli
+                              </span>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] font-semibold text-destructive"
+                                title={`Bu kaleme kadar toplam ${formatTRY(cumulativeTry)} gerekir. Elindeki para: ${formatTRY(cashOnHand)}`}
+                              >
+                                <AlertTriangle className="size-3" />
+                                Yetmiyor · {formatTRY(cumulativeTry - cashOnHand)} eksik
+                              </span>
+                            )}
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1160,9 +1228,34 @@ export default function Odemeler() {
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2">
-                            <span className="truncate font-medium text-foreground">
-                              {payment.label}
-                            </span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="cursor-default truncate font-medium text-foreground">
+                                  {payment.label}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent side="right" className="max-w-sm">
+                                <div className="space-y-1 text-left">
+                                  <p className="font-semibold">{payment.label}</p>
+                                  {payment.description && (
+                                    <p className="text-xs italic opacity-80">{payment.description}</p>
+                                  )}
+                                  <div className="space-y-0.5 text-xs tabular-nums">
+                                    <p>Vade: {formatDate(payment.dueDate)} · {dueLabel(payment.dueDate)}</p>
+                                    <p>
+                                      Tutar: {formatCurrency(payment.amount, cur)} · Ödenen:{" "}
+                                      {formatCurrency(paid, cur)} · Kalan: {formatCurrency(remaining, cur)}
+                                    </p>
+                                    {payment.company && <p>Şirket: {companyLabel(payment.company)}</p>}
+                                    {contact && <p>Cari: {contact.name}</p>}
+                                    {payment.recurringType && payment.recurringType !== "yok" && (
+                                      <p>Tekrar: {RECURRING_LABELS[payment.recurringType]}</p>
+                                    )}
+                                    {payment.queued && <p>Şimdi Ödenecekler kuyruğunda</p>}
+                                  </div>
+                                </div>
+                              </TooltipContent>
+                            </Tooltip>
                             {payment.recurringType && payment.recurringType !== "yok" && (
                               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 text-[11px] font-medium text-blue-600">
                                 <Repeat className="size-3" />
@@ -1841,6 +1934,45 @@ export default function Odemeler() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Tümünü Öde — onay penceresi */}
+      <Dialog open={showPayAllConfirm} onOpenChange={setShowPayAllConfirm}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Kuyruktaki tüm ödemeler ödensin mi?</DialogTitle>
+            <DialogDescription>
+              {payableQueued.length} ödeme tam olarak "ödendi" işaretlenir ve her biri için gider kaydı oluşturulur. Bu işlem geri alınamaz.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
+              <span className="text-sm text-muted-foreground">Ödenecek kalem</span>
+              <span className="font-mono text-sm font-semibold tabular-nums">{payableQueued.length} adet</span>
+            </div>
+            <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
+              <span className="text-sm text-muted-foreground">Toplam</span>
+              <span className="font-mono text-sm font-semibold tabular-nums">
+                {currencyTotalsText(sumByCurrency(payableQueued, (p) => p.amount - (p.paidAmount ?? 0)))}
+              </span>
+            </div>
+            {cashOnHand > 0 && queueNeedMore && (
+              <p className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                Elindeki para kuyruğu karşılamıyor. Ödemeler yine de ödendi olarak işaretlenir.
+              </p>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setShowPayAllConfirm(false)}>
+              İptal
+            </Button>
+            <Button type="button" onClick={handlePayAllQueued}>
+              <Check className="mr-1.5 size-4" />
+              Evet, Tümünü Öde
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
