@@ -557,6 +557,33 @@ export function setPaymentQueued(id: string, queued: boolean) {
   });
 }
 
+/** "Şimdi Ödenecekler" kuyruğundaki sırayı kaydeder; verilen id sırasına göre queuedAt atar. */
+export function reorderPaymentQueue(orderedIds: string[]) {
+  const base = Date.now();
+  const order = new Map(orderedIds.map((id, index) => [id, index]));
+  setFinanceData({
+    ...data,
+    upcomingPayments: data.upcomingPayments.map((payment) =>
+      payment.queued
+        ? {
+            ...payment,
+            queuedAt: new Date(base + (order.get(payment.id) ?? orderedIds.length)).toISOString(),
+          }
+        : payment,
+    ),
+  });
+}
+
+/** Kuyruktaki tüm ödemeleri çıkarır. */
+export function clearPaymentQueue() {
+  setFinanceData({
+    ...data,
+    upcomingPayments: data.upcomingPayments.map((payment) =>
+      payment.queued ? { ...payment, queued: false, queuedAt: undefined } : payment,
+    ),
+  });
+}
+
 /** Ödemeyi tamamlar (tam veya kısmi). Kısmi ödeme yapıldığında listede kalır. Tekrarlayan ödemeler tamamlandığında bir sonraki taksidi otomatik oluşturulur. */
 export function completeUpcomingPayment(id: string, partialAmount?: number) {
   const payment = data.upcomingPayments.find((p) => p.id === id);

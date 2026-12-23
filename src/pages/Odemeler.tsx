@@ -20,9 +20,11 @@ import {
 } from "@/lib/finance/format";
 import {
   addUpcomingPayment,
+  clearPaymentQueue,
   completeUpcomingPayment,
   deleteUpcomingPayment,
   getPaymentHistory,
+  reorderPaymentQueue,
   setPaymentQueued,
   updateUpcomingPayment,
   useFinanceData,
@@ -42,6 +44,8 @@ import {
   FileText,
   GripVertical,
   History,
+  ListMinus,
+  ListPlus,
   Pencil,
   Plus,
   Search,
@@ -60,6 +64,10 @@ import { useState, useMemo } from "react";
 import { toast } from "sonner";
 
 const PAYMENT_CURRENCIES: PaymentCurrency[] = ["TRY", "USD", "EUR"];
+
+/* Sürükleme veri tipleri: listeden kuyruğa ekleme ile kuyruk içi sıralama karışmasın. */
+const PAYMENT_DRAG_TYPE = "text/mizan-payment";
+const QUEUE_DRAG_TYPE = "text/mizan-queue";
 
 type CurrencySum = { currency: PaymentCurrency; total: number };
 
@@ -195,6 +203,7 @@ export default function Odemeler() {
   const [showDialog, setShowDialog] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverQueue, setDragOverQueue] = useState(false);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   /* Elindeki para hesabı */
   const [cashOnHand, setCashOnHand] = useState(0);
@@ -443,11 +452,31 @@ export default function Odemeler() {
     window.print();
   };
 
-  /* --- Sürükle-bırak: kuyruk ataması --- */
+  /* --- Sürükle-bırak: kuyruk ataması ve kuyruk içi sıralama --- */
+  const handleDragStartFromList = (e: React.DragEvent, paymentId: string) => {
+    // Satırdaki düğme/alanlardan sürükleme başlamasın.
+    if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.setData(PAYMENT_DRAG_TYPE, paymentId);
+    e.dataTransfer.effectAllowed = "move";
+    setDragId(paymentId);
+  };
+
+  const handleDragStartFromQueue = (e: React.DragEvent, paymentId: string) => {
+    e.dataTransfer.setData(QUEUE_DRAG_TYPE, paymentId);
+    e.dataTransfer.effectAllowed = "move";
+    setDragId(paymentId);
+  };
+
   const handleDropOnQueue = (e: React.DragEvent) => {
     e.preventDefault();
     setDragOverQueue(false);
-    const id = e.dataTransfer.getData("text/mizan-payment");
+    setDragOverId(null);
+    // Kuyruk içi sıralama çipin kendi üzerinde yapılır; burada tekrar işlenmez.
+    if (e.dataTransfer.types.includes(QUEUE_DRAG_TYPE)) return;
+    const id = e.dataTransfer.getData(PAYMENT_DRAG_TYPE);
     if (!id) return;
     const payment = data.upcomingPayments.find((p) => p.id === id);
     if (!payment || payment.queued) return;
@@ -455,14 +484,21 @@ export default function Odemeler() {
     toast.success(`"${payment.label}" şimdi ödenecekler kuyruğuna eklendi.`);
   };
 
-  const handleDropOnList = (e: React.DragEvent) => {
+  const handleDropOnQueueItem = (e: React.DragEvent, targetId: string) => {
     e.preventDefault();
-    const id = e.dataTransfer.getData("text/mizan-payment");
-    if (!id) return;
-    const payment = data.upcomingPayments.find((p) => p.id === id);
-    if (!payment || !payment.queued) return;
-    setPaymentQueued(id, false);
-    toast.success(`"${payment.label}" kuyruktan çıkarıldı.`);
+    e.stopPropagation();
+    setDragOverQueue(false);
+    setDragOverId(null);
+    const draggedId = e.dataTransfer.getData(QUEUE_DRAG_TYPE);
+    if (!draggedId || draggedId === targetId) return;
+    const ids = queuedPayments.map((p) => p.id);
+    const from = ids.indexOf(draggedId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    const targetIdx = ids.indexOf(targetId);
+    ids.splice(from < to ? targetIdx + 1 : targetIdx, 0, draggedId);
+    reorderPaymentQueue(ids);
   };
 
   const renderPaymentActions = (paymentId: string) => {
@@ -637,12 +673,42 @@ export default function Odemeler() {
           type="button"
           variant="ghost"
           size="sm"
-          className="gap-1.5 text-muted-foreground hover:text-foreground"
+          className="gap-1.5 text-sm text-muted-foreground hover:text-foreground"
           onClick={() => setConfirming({ kind: "complete", id: paymentId })}
         >
-          <Check className="size-3.5" />
+          <Check className="size-4" />
           Öde
         </Button>
+        {(() => {
+          const queued = Boolean(data.upcomingPayments.find((p) => p.id === paymentId)?.queued);
+          return (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "size-8",
+                queued
+                  ? "text-primary hover:text-primary"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              aria-label={queued ? "Kuyruktan çıkar" : "Şimdi ödenecekler kuyruğuna ekle"}
+              title={queued ? "Kuyruktan çıkar" : "Şimdi ödenecekler kuyruğuna ekle"}
+              onClick={() => {
+                const payment = data.upcomingPayments.find((p) => p.id === paymentId);
+                if (!payment) return;
+                setPaymentQueued(paymentId, !queued);
+                toast.success(
+                  queued
+                    ? `"${payment.label}" kuyruktan çıkarıldı.`
+                    : `"${payment.label}" kuyruğa eklendi.`,
+                );
+              }}
+            >
+              {queued ? <ListMinus className="size-4" /> : <ListPlus className="size-4" />}
+            </Button>
+          );
+        })()}
         <Button
           type="button"
           variant="ghost"
@@ -699,29 +765,29 @@ export default function Odemeler() {
             {isOverdue ? (
               <AlertTriangle className="size-4 text-destructive" />
             ) : (
-              <span className="text-xs font-medium tabular-nums text-foreground">
+                              <span className="text-sm font-medium tabular-nums text-foreground">
                 {Number(payment.dueDate.slice(8, 10))}
               </span>
             )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <p className="truncate text-sm font-medium text-foreground">
+              <p className="truncate text-[15px] font-medium text-foreground">
                 {payment.label}
               </p>
               {payment.recurringType && payment.recurringType !== "yok" && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-600">
-                  <Repeat className="size-2.5" />
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[11px] font-medium text-blue-600">
+                  <Repeat className="size-3" />
                   {RECURRING_LABELS[payment.recurringType]}
                 </span>
               )}
             </div>
             {payment.description && (
-              <p className="mt-0.5 truncate text-xs text-muted-foreground/80 italic">
+              <p className="mt-0.5 truncate text-[13px] text-muted-foreground/80 italic">
                 {payment.description}
               </p>
             )}
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-muted-foreground">
               <span>{formatDate(payment.dueDate)}</span>
               {payment.company && <span className="font-medium text-primary">{companyLabel(payment.company)}</span>}
               {(() => {
@@ -732,10 +798,10 @@ export default function Odemeler() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:items-end sm:gap-1.5">
-          <div className="text-right">
+                      <div className="text-right">
             <div className="flex items-center gap-2">
               {hasPartialPayment && (
-                <span className="text-xs tabular-nums text-green-600">
+                <span className="text-[13px] tabular-nums text-green-600">
                   {cur === "TRY" ? (
                     formatCurrency(paidAmount, cur)
                   ) : (
@@ -744,7 +810,7 @@ export default function Odemeler() {
                 </span>
               )}
               <p className={cn(
-                "text-sm tabular-nums font-medium",
+                "text-base tabular-nums font-medium",
                 isOverdue ? "text-destructive" : "text-foreground"
               )}>
                 {cur === "TRY" ? (
@@ -760,7 +826,7 @@ export default function Odemeler() {
               </p>
             </div>
             <p className={cn(
-              "mt-0.5 text-xs",
+              "mt-0.5 text-[13px]",
               isOverdue ? "text-destructive" : "text-muted-foreground"
             )}>
               {hasPartialPayment ? (
@@ -784,16 +850,16 @@ export default function Odemeler() {
     <div className="min-h-screen bg-background pl-0 lg:pl-64 text-foreground">
       <AppHeader />
 
-      <main className="mx-auto max-w-7xl px-6 pb-20 pt-10 print:pt-4">
+      <main className="mx-auto max-w-[1600px] px-4 pb-20 pt-10 sm:px-6 lg:px-8 print:pt-4">
         {/* Sayfa başlığı */}
         <div className="print:hidden">
           <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground">
             Modül
           </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">
             Ödemeler
           </h1>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+          <p className="mt-2 max-w-2xl text-base leading-7 text-muted-foreground">
             Planlanan ödemelerinizi günlük veya haftalık olarak görün;
             vadesi geçenleri kaçırmayın. Kısmi ödeme yapabilir ve
             rapor alabilirsiniz.
@@ -814,31 +880,31 @@ export default function Odemeler() {
         <section className="mt-5 overflow-hidden rounded-lg border bg-card print:hidden">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4">
             <div className="flex min-w-[180px] flex-col gap-1">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <Coins className="size-3.5" />
+              <span className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+                <Coins className="size-4" />
                 Elindeki Para
               </span>
               <FormattedInput
                 value={cashOnHand}
                 onChange={setCashOnHand}
                 placeholder="0,00"
-                className="h-9 w-40"
+                className="h-10 w-44 text-base"
               />
             </div>
             <div className="hidden h-10 w-px bg-border sm:block" />
             <div className="flex flex-wrap items-center gap-6">
               <div>
-                <p className="text-[11px] text-muted-foreground">Bekleyen Ödemeler</p>
-                {renderBreakdownLines(pendingAmounts, "text-sm text-orange-600")}
+                <p className="text-xs text-muted-foreground">Bekleyen Ödemeler</p>
+                {renderBreakdownLines(pendingAmounts, "text-base text-orange-600")}
               </div>
               <ArrowRight className="size-4 shrink-0 text-muted-foreground/50" />
               <div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {needMore ? "Eksik Para" : "Kalan"}
                 </p>
                 <p
                   className={cn(
-                    "font-mono text-sm font-semibold tabular-nums",
+                    "font-mono text-base font-semibold tabular-nums",
                     needMore ? "text-destructive" : "text-emerald-600",
                   )}
                 >
@@ -848,7 +914,7 @@ export default function Odemeler() {
               </div>
               <span
                 className={cn(
-                  "rounded-md px-2.5 py-1.5 text-xs font-semibold",
+                  "rounded-md px-3 py-1.5 text-sm font-semibold",
                   needMore
                     ? "bg-destructive/10 text-destructive"
                     : "bg-emerald-500/10 text-emerald-600",
@@ -869,7 +935,10 @@ export default function Odemeler() {
             setDragOverQueue(true);
           }}
           onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverQueue(false);
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDragOverQueue(false);
+              setDragOverId(null);
+            }
           }}
           onDrop={handleDropOnQueue}
           className={cn(
@@ -879,34 +948,34 @@ export default function Odemeler() {
               : "border-border/70 bg-card",
           )}
         >
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-3">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
             <div>
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                 <GripVertical className="size-4 text-primary" />
                 Şimdi Ödenecekler
               </h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Aşağıdaki listeden ödemeleri buraya sürükleyip bırakın; hazır olduğunuzda ödeyin.
+              <p className="mt-1 text-sm text-muted-foreground">
+                Aşağıdaki listeden ödemeleri buraya sürükleyin. Sırayı değiştirmek için kartları sürükleyin.
               </p>
             </div>
             {queuedPayments.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">
                   {queuedPayments.length} kalem
                 </span>
                 <span className="flex flex-wrap items-center gap-2">
                   {queuedAmounts.map((b) => (
                     <span
                       key={b.currency}
-                      className="font-mono text-sm font-semibold tabular-nums text-foreground"
+                      className="font-mono text-base font-semibold tabular-nums text-foreground"
                     >
                       {formatCurrency(b.total, b.currency)}
                     </span>
                   ))}
                 </span>
                 <div className="hidden h-5 w-px bg-border sm:block" />
-                <span className="flex flex-wrap items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-xs">
-                  <Coins className="size-3 text-muted-foreground" />
+                <span className="flex flex-wrap items-center gap-1.5 rounded-md bg-muted/60 px-3 py-1.5 text-sm">
+                  <Coins className="size-3.5 text-muted-foreground" />
                   <span className="text-muted-foreground">Elimde:</span>
                   <span className="font-mono font-semibold tabular-nums text-foreground">
                     {formatCurrency(cashOnHand, "TRY")}
@@ -923,21 +992,30 @@ export default function Odemeler() {
                     {formatCurrency(Math.abs(queueAfter), "TRY")}
                   </span>
                 </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 gap-1.5 text-sm text-muted-foreground hover:text-destructive"
+                  onClick={() => {
+                    clearPaymentQueue();
+                    toast.success("Kuyruk temizlendi.");
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                  Temizle
+                </Button>
               </div>
             )}
           </header>
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleDropOnList}
-            className="min-h-[52px] p-2"
-          >
+          <div className="min-h-[60px] p-2.5">
             {queuedPayments.length === 0 ? (
-              <div className="flex items-center justify-center gap-2 rounded-md px-4 py-6 text-xs text-muted-foreground/70">
-                <Plus className="size-3.5" />
-                Ödemeleri buraya sürükleyin
+              <div className="flex items-center justify-center gap-2 rounded-md px-4 py-6 text-sm text-muted-foreground/70">
+                <Plus className="size-4" />
+                Ödemeleri buraya sürükleyin veya listedeki kuyruk düğmesine basın
               </div>
             ) : (
-              <ul className="flex flex-wrap gap-2">
+              <ul className="flex flex-wrap gap-2.5">
                 {queuedPayments.map((payment) => {
                   const cur = payment.currency ?? "TRY";
                   const remaining = payment.amount - (payment.paidAmount ?? 0);
@@ -945,37 +1023,50 @@ export default function Odemeler() {
                     <li
                       key={payment.id}
                       draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData("text/mizan-payment", payment.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        setDragId(payment.id);
+                      onDragStart={(e) => handleDragStartFromQueue(e, payment.id)}
+                      onDragEnd={() => {
+                        setDragId(null);
+                        setDragOverId(null);
                       }}
-                      onDragEnd={() => setDragId(null)}
+                      onDragOver={(e) => {
+                        if (dragId && dragId !== payment.id) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDragOverId(payment.id);
+                        }
+                      }}
+                      onDrop={(e) => handleDropOnQueueItem(e, payment.id)}
                       className={cn(
-                        "group flex items-center gap-2.5 rounded-md border bg-background px-3 py-2 transition-shadow hover:shadow-sm",
+                        "group flex items-center gap-3 rounded-md border bg-background px-3.5 py-2.5 transition-shadow hover:shadow-sm",
                         dragId === payment.id && "opacity-40",
+                        dragOverId === payment.id && dragId !== payment.id && "border-primary ring-2 ring-primary/30",
                       )}
                     >
-                      <GripVertical className="size-3.5 shrink-0 cursor-grab text-muted-foreground/50 group-hover:text-muted-foreground" />
+                      <GripVertical className="size-4 shrink-0 cursor-grab text-muted-foreground/50 group-hover:text-muted-foreground" />
                       <div className="min-w-0">
-                        <p className="max-w-[220px] truncate text-xs font-medium text-foreground">
+                        <p className="max-w-[260px] truncate text-sm font-medium text-foreground">
                           {payment.label}
                         </p>
-                        <p className="text-[10px] tabular-nums text-muted-foreground">
-                          {formatCurrency(remaining, cur)}
-                          {payment.paidAmount && payment.paidAmount > 0 ? " · kısmi" : ""}
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground">
+                          <span className="font-semibold text-foreground">{formatCurrency(remaining, cur)}</span>
+                          <span>{formatDate(payment.dueDate)}</span>
+                          {payment.company && (
+                            <span className="font-medium text-primary">{companyLabel(payment.company)}</span>
+                          )}
+                          {payment.paidAmount && payment.paidAmount > 0 ? <span>kısmi</span> : null}
                         </p>
                       </div>
                       <button
                         type="button"
                         aria-label="Kuyruktan çıkar"
+                        title="Kuyruktan çıkar"
                         onClick={() => {
                           setPaymentQueued(payment.id, false);
                           toast.success(`"${payment.label}" kuyruktan çıkarıldı.`);
                         }}
-                        className="ml-1 rounded p-0.5 text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                        className="ml-1 rounded p-1 text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive"
                       >
-                        <X className="size-3.5" />
+                        <X className="size-4" />
                       </button>
                     </li>
                   );
@@ -985,43 +1076,40 @@ export default function Odemeler() {
           </div>
         </section>
 
-        {/* Ödeme Listesi — tam genişlik (kuyruğa sürükleme hedefi) */}
-        <section
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={handleDropOnList}
-          className="mt-5 overflow-hidden rounded-lg border bg-card print:border-0"
-        >
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-3">
+        {/* Ödeme Listesi — tam genişlik */}
+        <section className="mt-5 overflow-hidden rounded-lg border bg-card print:border-0">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
             <div>
-              <h2 className="text-sm font-semibold text-foreground">Ödeme Listesi</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
+              <h2 className="text-base font-semibold text-foreground">Ödeme Listesi</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
                 {filteredPayments.length} kalem — toplam {currencyTotalsText(listAmounts)}
+                <span className="ml-2 text-muted-foreground/70">Satırı kuyruğa sürükleyin veya kuyruk düğmesine basın.</span>
               </p>
             </div>
             <Button
               type="button"
               onClick={() => setShowDialog(true)}
-              className="h-9 gap-1.5 text-xs font-semibold print:hidden"
+              className="h-10 gap-1.5 px-4 text-sm font-semibold print:hidden"
             >
               <Plus className="size-4" />
               Yeni Ödeme
             </Button>
           </header>
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border/70 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  <th className="px-2 py-2 text-center w-8">S.</th>
-                  <th className="px-2 py-2">Açıklama</th>
-                  <th className="px-2 py-2 w-20">Vade</th>
-                  <th className="px-2 py-2 text-center w-10">PB</th>
-                  <th className="px-2 py-2 text-right w-28">Tutar</th>
-                  <th className="px-2 py-2 text-right w-28">Ödenen</th>
-                  <th className="px-2 py-2 text-right w-28">Kalan</th>
-                  <th className="px-2 py-2 text-center w-16">Durum</th>
-                  <th className="px-2 py-2 w-28">Şirket</th>
-                  <th className="px-2 py-2 w-24">Cari</th>
-                  <th className="px-2 py-2 text-center w-8"></th>
+                <tr className="border-b border-border/70 text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <th className="px-3 py-2.5 text-center w-12">S.</th>
+                  <th className="px-3 py-2.5">Açıklama</th>
+                  <th className="px-3 py-2.5 w-28">Vade</th>
+                  <th className="px-3 py-2.5 text-center w-14">PB</th>
+                  <th className="px-3 py-2.5 text-right w-32">Tutar</th>
+                  <th className="px-3 py-2.5 text-right w-32">Ödenen</th>
+                  <th className="px-3 py-2.5 text-right w-32">Kalan</th>
+                  <th className="px-3 py-2.5 text-center w-24">Durum</th>
+                  <th className="px-3 py-2.5 w-24">Şirket</th>
+                  <th className="px-3 py-2.5 w-32">Cari</th>
+                  <th className="px-3 py-2.5 text-center w-48"></th>
                 </tr>
               </thead>
               <tbody>
@@ -1030,7 +1118,7 @@ export default function Odemeler() {
                     <td colSpan={11} className="px-3 py-16 text-center">
                       <CalendarClock className="mx-auto size-6 text-muted-foreground/60" />
                       <p className="mt-3 text-sm font-medium text-foreground">Ödeme bulunamadı</p>
-                      <p className="mt-1 text-xs text-muted-foreground">"Yeni Ödeme" butonuyla ödeme ekleyin.</p>
+                      <p className="mt-1 text-sm text-muted-foreground">"Yeni Ödeme" butonuyla ödeme ekleyin.</p>
                     </td>
                   </tr>
                 ) : (
@@ -1059,11 +1147,7 @@ export default function Odemeler() {
                       <tr
                         key={payment.id}
                         draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/mizan-payment", payment.id);
-                          e.dataTransfer.effectAllowed = "move";
-                          setDragId(payment.id);
-                        }}
+                        onDragStart={(e) => handleDragStartFromList(e, payment.id)}
                         onDragEnd={() => setDragId(null)}
                         className={cn(
                           "cursor-grab border-b border-border/30 transition-colors hover:bg-muted/30 active:cursor-grabbing",
@@ -1071,48 +1155,48 @@ export default function Odemeler() {
                           dragId === payment.id && "opacity-40",
                         )}
                       >
-                        <td className="px-2 py-2 text-center tabular-nums text-muted-foreground">
+                        <td className="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
                           {idx + 1}
                         </td>
-                        <td className="px-2 py-2">
+                        <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2">
                             <span className="truncate font-medium text-foreground">
                               {payment.label}
                             </span>
                             {payment.recurringType && payment.recurringType !== "yok" && (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-blue-500/10 px-1 py-0.5 text-[9px] font-medium text-blue-600">
-                                <Repeat className="size-2" />
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 text-[11px] font-medium text-blue-600">
+                                <Repeat className="size-3" />
                                 {RECURRING_LABELS[payment.recurringType]}
                               </span>
                             )}
                           </div>
                           {payment.description && (
-                            <p className="mt-0.5 truncate text-[11px] text-muted-foreground/70 italic">
+                            <p className="mt-0.5 truncate text-[13px] text-muted-foreground/70 italic">
                               {payment.description}
                             </p>
                           )}
                         </td>
-                        <td className="px-2 py-2 tabular-nums text-muted-foreground">
+                        <td className="px-3 py-2.5 tabular-nums text-muted-foreground">
                           <span className={cn(isOverdue && "font-medium text-destructive")}>
                             {formatDate(payment.dueDate)}
                           </span>
                           {isOverdue && (
-                            <span className="ml-1 text-[9px] text-destructive">⚠</span>
+                            <span className="ml-1 text-[11px] text-destructive">⚠</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 text-center">
-                          <span className="inline-flex items-center rounded-md border border-border/50 bg-muted/30 px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+                        <td className="px-3 py-2.5 text-center">
+                          <span className="inline-flex items-center rounded-md border border-border/50 bg-muted/30 px-1.5 py-0.5 text-xs font-bold tabular-nums">
                             {cur}
                           </span>
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums font-medium text-foreground">
+                        <td className="px-3 py-2.5 text-right tabular-nums font-medium text-foreground">
                           {cur === "TRY" ? (
                             formatCurrency(payment.amount, cur)
                           ) : (
                             <MoneyCell amount={payment.amount} currency={cur} rates={ratesByCode} source={tcmbSource} />
                           )}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums">
+                        <td className="px-3 py-2.5 text-right tabular-nums">
                           {paid > 0 ? (
                             <span className="text-green-600">
                               {cur === "TRY" ? (
@@ -1120,13 +1204,13 @@ export default function Odemeler() {
                               ) : (
                                 <MoneyCell amount={paid} currency={cur} rates={ratesByCode} source={tcmbSource} />
                               )}
-                              <span className="ml-1 text-[9px]">%{progress}</span>
+                              <span className="ml-1 text-[11px]">%{progress}</span>
                             </span>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums">
+                        <td className="px-3 py-2.5 text-right tabular-nums">
                           <span className={cn(
                             "font-medium",
                             isOverdue ? "text-destructive" : "text-foreground",
@@ -1142,19 +1226,19 @@ export default function Odemeler() {
                             )}
                           </span>
                         </td>
-                        <td className="px-2 py-2 text-center">
-                          <span className={cn("inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold", durumClass)}>
+                        <td className="px-3 py-2.5 text-center">
+                          <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold", durumClass)}>
                             {durumLabel}
                           </span>
                         </td>
-                        <td className="px-2 py-2 truncate">
+                        <td className="px-3 py-2.5 truncate">
                           {payment.company ? (
                             <span className="font-medium text-primary">{companyLabel(payment.company)}</span>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 truncate">
+                        <td className="px-3 py-2.5 truncate">
                           {contact ? (
                             <span className="inline-flex items-center gap-0.5 text-primary">
                               <Users className="size-2.5" />
@@ -1164,7 +1248,7 @@ export default function Odemeler() {
                             <span className="text-muted-foreground">—</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 text-center">
+                        <td className="px-3 py-2.5 text-center">
                           <div className="flex items-center justify-center gap-0.5">
                             {renderPaymentActions(payment.id)}
                           </div>
@@ -1187,25 +1271,25 @@ export default function Odemeler() {
                           idx === 0 ? "border-t-2 border-border" : "border-t border-border/50",
                         )}
                       >
-                        <td colSpan={3} className="px-2 py-2 text-right text-xs">
+                        <td colSpan={3} className="px-3 py-2.5 text-right text-xs">
                           {idx === 0 ? "TOPLAM" : ""}
                         </td>
-                        <td className="px-2 py-2 text-center text-xs">{b.currency}</td>
-                        <td className="px-2 py-2 text-right tabular-nums text-sm">
+                        <td className="px-3 py-2.5 text-center text-xs">{b.currency}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-sm">
                           {b.currency === "TRY" ? (
                             formatCurrency(b.total, b.currency)
                           ) : (
                             <MoneyCell amount={b.total} currency={b.currency} rates={ratesByCode} source={tcmbSource} />
                           )}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums text-sm text-green-600">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-sm text-green-600">
                           {paidSum > 0 && b.currency !== "TRY" ? (
                             <MoneyCell amount={paidSum} currency={b.currency} rates={ratesByCode} source={tcmbSource} />
                           ) : (
                             formatCurrency(paidSum, b.currency)
                           )}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums text-sm">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-sm">
                           {formatCurrency(remainingSum, b.currency)}
                         </td>
                         <td colSpan={3}></td>
@@ -1225,11 +1309,11 @@ export default function Odemeler() {
             <section className="rounded-lg border bg-card">
               <header className="flex items-center justify-between border-b border-border/70 px-5 py-4">
                 <div>
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                     <FileText className="size-4" />
                     Ödeme Raporu
                   </h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
+                  <p className="mt-0.5 text-sm text-muted-foreground">
                     Genel ödeme durumu
                   </p>
                 </div>
@@ -1247,19 +1331,19 @@ export default function Odemeler() {
                 {/* Özet kartları */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-md border border-border/50 bg-background p-3">
-                    <p className="text-xs font-medium text-muted-foreground">Toplam Planlanan</p>
+                    <p className="text-sm font-medium text-muted-foreground">Toplam Planlanan</p>
                     {renderBreakdownLines(listAmounts, "text-lg text-foreground")}
                   </div>
                   <div className="rounded-md border border-border/50 bg-background p-3">
-                    <p className="text-xs font-medium text-muted-foreground">Bekleyen Tutar</p>
+                    <p className="text-sm font-medium text-muted-foreground">Bekleyen Tutar</p>
                     {renderBreakdownLines(pendingAmounts, "text-lg text-orange-600")}
                   </div>
                   <div className="rounded-md border border-border/50 bg-background p-3">
-                    <p className="text-xs font-medium text-muted-foreground">Ödenen Tutar</p>
+                    <p className="text-sm font-medium text-muted-foreground">Ödenen Tutar</p>
                     {renderBreakdownLines(paidAmounts, "text-lg text-green-600")}
                   </div>
                   <div className="rounded-md border border-border/50 bg-background p-3">
-                    <p className="text-xs font-medium text-muted-foreground">Geciken Ödeme</p>
+                    <p className="text-sm font-medium text-muted-foreground">Geciken Ödeme</p>
                     <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-destructive">
                       {overdue.length > 0 ? `${overdue.length} adet` : "Yok"}
                     </p>
@@ -1268,19 +1352,19 @@ export default function Odemeler() {
 
                 {/* Durum dağılımı */}
                 <div className="rounded-md border border-border/50 bg-background p-4">
-                  <p className="text-xs font-medium text-muted-foreground mb-3">Ödeme Durumu Dağılımı</p>
+                  <p className="text-sm font-medium text-muted-foreground mb-3">Ödeme Durumu Dağılımı</p>
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm text-foreground">Tam Ödenen</span>
-                      <span className="font-mono text-sm tabular-nums text-green-600">{fullyPaidCount} adet</span>
+                      <span className="text-[15px] text-foreground">Tam Ödenen</span>
+                      <span className="font-mono text-[15px] tabular-nums text-green-600">{fullyPaidCount} adet</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-sm text-foreground">Kısmi Ödenen</span>
-                      <span className="font-mono text-sm tabular-nums text-orange-600">{partialCount} adet</span>
+                      <span className="text-[15px] text-foreground">Kısmi Ödenen</span>
+                      <span className="font-mono text-[15px] tabular-nums text-orange-600">{partialCount} adet</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-sm text-foreground">Ödenmemiş</span>
-                      <span className="font-mono text-sm tabular-nums text-foreground">
+                      <span className="text-[15px] text-foreground">Ödenmemiş</span>
+                      <span className="font-mono text-[15px] tabular-nums text-foreground">
                         {allPayments.length - fullyPaidCount - partialCount} adet
                       </span>
                     </div>
@@ -1302,7 +1386,7 @@ export default function Odemeler() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Ödeme ara..."
-                  className="h-9 w-full rounded-md border border-input bg-transparent pl-9 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+                  className="h-10 w-full rounded-md border border-input bg-transparent pl-9 pr-3 text-base outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
                 />
               </div>
               <div className="flex items-center gap-1 rounded-md border border-border/70 bg-card p-0.5">
@@ -1318,7 +1402,7 @@ export default function Odemeler() {
                     type="button"
                     onClick={() => setFilterStatus(f.key)}
                     className={cn(
-                      "rounded-[5px] px-2.5 py-1 text-xs font-medium transition-colors",
+                      "rounded-[5px] px-3 py-1.5 text-sm font-medium transition-colors",
                       filterStatus === f.key
                         ? "bg-primary text-primary-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground",
@@ -1333,8 +1417,8 @@ export default function Odemeler() {
             {/* Şirket filtresi + borç özeti */}
             <div className="mb-4 space-y-3 print:hidden">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <Building2 className="size-3.5" />
+                <span className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+                  <Building2 className="size-4" />
                   Şirket
                 </span>
                 <div className="flex items-center gap-1 rounded-md border border-border/70 bg-card p-0.5">
@@ -1344,7 +1428,7 @@ export default function Odemeler() {
                       type="button"
                       onClick={() => setCompanyFilter(f.key)}
                       className={cn(
-                        "rounded-[5px] px-2.5 py-1 text-xs font-medium transition-colors",
+                        "rounded-[5px] px-3 py-1.5 text-sm font-medium transition-colors",
                         companyFilter === f.key
                           ? "bg-primary text-primary-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground",
@@ -1373,13 +1457,13 @@ export default function Odemeler() {
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={cn(
-                            "text-xs font-semibold",
+                            "text-sm font-semibold",
                             active ? "text-primary" : "text-foreground",
                           )}
                         >
                           {cs.label}
                         </span>
-                        <span className="rounded-full bg-muted/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        <span className="rounded-full bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground">
                           {cs.count} bekleyen
                         </span>
                       </div>
@@ -1390,11 +1474,11 @@ export default function Odemeler() {
                           return (
                             <p
                               key={b.currency}
-                              className="font-mono text-sm font-semibold tabular-nums text-foreground"
+                              className="font-mono text-base font-semibold tabular-nums text-foreground"
                             >
                               {formatCurrency(b.total, b.currency)}
                               {kur ? (
-                                <span className="ml-1.5 text-[11px] font-normal tabular-nums text-muted-foreground">
+                                <span className="ml-1.5 text-xs font-normal tabular-nums text-muted-foreground">
                                   ≈ {formatCurrency(b.total * kur, "TRY")}
                                 </span>
                               ) : null}
@@ -1402,7 +1486,7 @@ export default function Odemeler() {
                           );
                         })
                       ) : (
-                        <p className="text-xs font-medium text-emerald-600">Borcu yok ✓</p>
+                        <p className="text-sm font-medium text-emerald-600">Borcu yok ✓</p>
                       )}
                     </button>
                   );
@@ -1498,11 +1582,11 @@ export default function Odemeler() {
               <section className="mt-6 overflow-hidden rounded-lg border border-destructive/30 bg-card">
                 <header className="flex items-center justify-between gap-4 border-b border-destructive/20 px-5 py-4">
                   <div>
-                    <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                       <AlertTriangle className="size-4 text-destructive" />
                       Geciken Ödemeler
                     </h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
+                    <p className="mt-1 text-sm text-muted-foreground">
                       Vadesi geçmiş {overdue.length} ödeme — toplam{" "}
                       <span className="font-mono tabular-nums">
                         {currencyTotalsText(overdueAmounts)}
@@ -1521,12 +1605,12 @@ export default function Odemeler() {
               groups.length === 0 ? (
                 <div className="mt-6 rounded-lg border bg-card px-6 py-16 text-center">
                   <CalendarClock className="mx-auto size-6 text-muted-foreground/60" />
-                  <p className="mt-3 text-sm font-medium text-foreground">
+                  <p className="mt-3 text-base font-medium text-foreground">
                     {overdue.length > 0
                       ? "Planlanmış başka ödeme yok"
                       : "Planlanmış ödeme yok"}
                   </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     Soldaki formdan yeni ödeme ekleyin.
                   </p>
                 </div>
@@ -1535,14 +1619,14 @@ export default function Odemeler() {
                   <section key={group.key} className="mt-6">
                     <div className="flex items-end justify-between gap-4 px-1">
                       <div>
-                        <h2 className="text-sm font-semibold text-foreground">
+                        <h2 className="text-base font-semibold text-foreground">
                           {group.title}
                         </h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
+                        <p className="mt-1 text-sm text-muted-foreground">
                           {group.subtitle}
                         </p>
                       </div>
-                      <p className="font-mono text-sm tabular-nums text-foreground">
+                      <p className="font-mono text-base tabular-nums text-foreground">
                         {currencyTotalsText(sumByCurrency(group.payments, (p) => p.amount))}
                       </p>
                     </div>
@@ -1558,7 +1642,7 @@ export default function Odemeler() {
 
 
 
-        <footer className="mt-14 border-t border-border/70 pt-6 text-center text-xs text-muted-foreground print:hidden">
+        <footer className="mt-14 border-t border-border/70 pt-6 text-center text-sm text-muted-foreground print:hidden">
           Mizan — verileriniz bu tarayıcıda güvenle saklanır ve sayfa
           yenilense de korunur.
         </footer>
