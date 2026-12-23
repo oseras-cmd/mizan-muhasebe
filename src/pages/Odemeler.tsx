@@ -534,41 +534,6 @@ export default function Odemeler() {
 
   const renderPaymentActions = (paymentId: string) => {
     const isConfirming = confirming?.id === paymentId;
-    if (isConfirming && confirming?.kind === "complete") {
-      const payment = data.upcomingPayments.find((p) => p.id === paymentId);
-      const paid = payment?.paidAmount ?? 0;
-      const remaining = (payment?.amount ?? 0) - paid;
-      return (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">              <FormattedInput
-              value={partialAmount}
-              onChange={setPartialAmount}
-              placeholder={formatTRY(remaining).replace('₺', '')}
-              className="h-8 w-28"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-xs"
-              onClick={() => {
-                handleComplete(paymentId, partialAmount > 0 && partialAmount < remaining ? partialAmount : undefined);
-              }}
-            >
-              {partialAmount > 0 ? 'Kısmi Öde' : 'Tam Öde'}
-            </Button>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => { setConfirming(null); setPartialAmount(0); }}
-          >
-            <X className="size-3.5" />
-          </Button>
-        </div>
-      );
-    }
     if (isConfirming && confirming?.kind === "edit") {
       return (
         <div className="w-full space-y-3 rounded-md border border-border/70 bg-background p-4">
@@ -1934,6 +1899,95 @@ export default function Odemeler() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Ödeme yap — tam veya kısmi ödeme penceresi */}
+      <Dialog
+        open={confirming?.kind === "complete"}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirming(null);
+            setPartialAmount(0);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          {(() => {
+            const payment =
+              confirming?.kind === "complete"
+                ? data.upcomingPayments.find((p) => p.id === confirming.id)
+                : undefined;
+            if (!payment) return null;
+            const cur = payment.currency ?? "TRY";
+            const paid = payment.paidAmount ?? 0;
+            const remaining = payment.amount - paid;
+            const isPartial = partialAmount > 0 && partialAmount < remaining;
+            const payAmount = isPartial ? partialAmount : remaining;
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>Ödeme Yap</DialogTitle>
+                  <DialogDescription className="break-words">
+                    &quot;{payment.label}&quot; için kalan tutar: {formatCurrency(remaining, cur)}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3">
+                  <div className="space-y-1 rounded-md bg-muted/50 px-3 py-2 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Toplam Tutar</span>
+                      <span className="font-mono font-semibold tabular-nums">{formatCurrency(payment.amount, cur)}</span>
+                    </div>
+                    {paid > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Ödenen</span>
+                        <span className="font-mono tabular-nums text-green-600">{formatCurrency(paid, cur)}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Kalan</span>
+                      <span className="font-mono font-semibold tabular-nums text-foreground">{formatCurrency(remaining, cur)}</span>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-sm font-medium">Kısmi ödeme tutarı</Label>
+                    <FormattedInput
+                      value={partialAmount}
+                      onChange={setPartialAmount}
+                      placeholder={formatTRY(remaining).replace("₺", "")}
+                      className="h-10 text-base"
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      {partialAmount <= 0
+                        ? "Tutar boşsa veya kalan tutara eşitse ödeme tamamlanır."
+                        : isPartial
+                          ? `Kısmi ödeme: ${formatCurrency(payAmount, cur)} · Yeni kalan: ${formatCurrency(remaining - payAmount, cur)}`
+                          : "Girilen tutar kalan tutardan büyük; ödeme tamamlanacak."}
+                    </p>
+                  </div>
+                </div>
+                <DialogFooter className="gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setConfirming(null);
+                      setPartialAmount(0);
+                    }}
+                  >
+                    İptal
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => handleComplete(payment.id, isPartial ? partialAmount : undefined)}
+                  >
+                    <Check className="mr-1.5 size-4" />
+                    {isPartial ? "Kısmi Öde" : "Tam Öde"}
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
