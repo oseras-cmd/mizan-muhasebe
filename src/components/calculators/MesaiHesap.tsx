@@ -9,10 +9,8 @@ import { formatTRY, parseTurkishNumber } from "@/lib/finance/format";
 /* ─────────────── Varsayılan oranlar (%) ─────────────── */
 
 interface RateState {
-  /** Fazla mesai_%150: kanuni fazla mesai (ilk 1 saat veya 11. saat sonrası) */
+  /** Fazla mesai_%150: kanuni fazla mesai zammı (saatlik ücretin 1,5 katı) */
   overtimeNormal: number;
-  /** Fazla mesai_%200: 2. fazla mesai saati / hafta tatili */
-  overtimeDouble: number;
   /** Tatil çalışması */
   holidayPay: number;
   /** Gece mesaisi ekstra (22:00-06:00) */
@@ -23,10 +21,10 @@ interface RateState {
 
 const DEFAULT_RATES: RateState = {
   overtimeNormal: 150,
-  overtimeDouble: 200,
   holidayPay: 200,
   nightShift: 27.5,
-  partTimeExtra: 25,
+  // Kısmi süreli çalışma ek ödemesi varsayılan olarak kapalıdır; kullanıcı açarsa uygulanır.
+  partTimeExtra: 0,
 };
 
 /* ─────────────── Yardımcı fonksiyonlar ─────────────── */
@@ -109,7 +107,6 @@ export function MesaiHesap() {
 
   const rateInputs: { key: keyof RateState; label: string; suffix?: string }[] = [
     { key: "overtimeNormal", label: "Fazla Mesai (%150)", suffix: "%" },
-    { key: "overtimeDouble", label: "Fazla Mesai (%200)", suffix: "%" },
     { key: "holidayPay", label: "Tatil Günü", suffix: "%" },
     { key: "nightShift", label: "Gece Mesai Ek", suffix: "%" },
     { key: "partTimeExtra", label: "Kısmi Süreli Ek", suffix: "%" },
@@ -123,7 +120,7 @@ export function MesaiHesap() {
         ["Aylık Brüt Ücret (₺)", brutValue],
         ["Günlük Çalışma Saati", gunlukSaatValue],
         ["Fazla Mesai (saat/gün)", fazlaGunlukSaatValue],
-        ["Gece Mesai (saat/gün)", geceSaatValue],
+        ["Gece Mesai (saat/ay)", geceSaatValue],
         ["Tatil Günü (ayda)", tatilGunValue],
       ],
     },
@@ -209,7 +206,7 @@ export function MesaiHesap() {
               onChange={(e) => setFazlaGunlukSaat(formatInputValue(e.target.value))}
             />
           </Field>
-          <Field label="Gece Mesai (saat/gün)">
+          <Field label="Gece Mesai (saat/ay)">
             <Input
               type="text"
               inputMode="decimal"
@@ -262,7 +259,7 @@ export function MesaiHesap() {
               value={formatTRY(sonuc.gunlukBrut)}
             />
             <ResultRow
-              label="Saatlik Brüt (÷ 7,5)"
+              label={`Saatlik Brüt (÷ ${gunlukSaatValue > 0 ? gunlukSaatValue.toLocaleString("tr-TR") : "7,5"})`}
               value={formatTRY(sonuc.saatlikBrut)}
             />
             <ResultRow
@@ -300,8 +297,9 @@ export function MesaiHesap() {
         )}
 
         <InfoNote>
-          hesaplamada 1 ay = 22,5 iş günü, günlük standart süre = 7,5 saat olarak kabul edilmiştir.
-          Oranlar 2026 yılı mevzuatına göre ayarlanmıştır.
+          Fazla mesai ayda 22,5 iş günü üzerinden hesaplanır; günlük brüt = aylık brüt ÷ 30,
+          saatlik brüt = günlük brüt ÷ günlük çalışma saati. Gece mesai alanı aylık toplam gece
+          saatidir. Kısmi süreli ek oranı 0 ise ek ödeme yapılmaz.
         </InfoNote>
       </div>
       </CalcCard>

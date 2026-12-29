@@ -75,7 +75,7 @@ const DAMGA_TURLERI: Record<DamgaBelgeTuru, { binde?: number; maktu?: number }> 
   sozlesme: { binde: P.DV_SOZLESME },
   ihale: { binde: P.DV_IHALE },
   bordro: { binde: P.DV_BORDRO },
-  makbuz: { binde: P.DV_BORDRO },
+  makbuz: { binde: P.DV_MAKBUZ },
   kefalet: { binde: P.DV_KEFALET },
   teminatMektubu: { binde: P.DV_KEFALET },
   bilanco: { maktu: P.DV_MAKTU_BILANCO },
@@ -564,6 +564,7 @@ export interface BinekResult {
   yakitKKEG: number;
   toplamKKEG: number;
   toplamIndirilebilir: number;
+  /** Binek otomobil iktisabında KDV indirilemez (KDVK 30/b) — alan uyumluluğu için korunur. */
   kdvIndirilebilir: boolean;
   kdvKKEG: number;
 }
@@ -578,12 +579,15 @@ export function hesaplaBinek(input: BinekInput): BinekResult | null {
   const amortismanKKEG = Math.max(0, input.alisBedeli - sinir) / 5;
   const kiraYillik = (input.aylikKira || 0) * 12;
   const kiraKKEG = Math.max(0, kiraYillik - kiraSinirAylik * 12);
-  const yakitIndirilebilir = (input.yillikYakit || 0) * 0.5;
+  // GVK 40/5, 68/5: binek otomobillere ilişkin giderlerin (yakıt, bakım, onarım) en fazla %70'i indirilebilir.
+  const yakitIndirilebilir = (input.yillikYakit || 0) * 0.7;
   const yakitKKEG = (input.yillikYakit || 0) - yakitIndirilebilir;
   const toplamKKEG = amortismanKKEG + kiraKKEG + yakitKKEG;
   const toplamIndirilebilir = yillikAmortisman + (kiraYillik - kiraKKEG) + yakitIndirilebilir;
-  const kdvIndirilebilir = toplamAlis <= P.BINEK_KDV_SINIR;
-  const kdvKKEG = kdvIndirilebilir ? 0 : (input.kdv || 0);
+  // KDVK 30/b: binek otomobillerin iktisabına ilişkin KDV indirilemez (kiralama/işletme faaliyeti hariç).
+  // İndirilemeyen KDV KKEG değildir; maliyete veya gidere eklenir.
+  const kdvIndirilebilir = false;
+  const kdvKKEG = 0;
   return {
     toplamAlis, amortismanMatrahi, yillikAmortisman, amortismanKKEG,
     kiraYillik, kiraKKEG, yakitIndirilebilir, yakitKKEG,
@@ -600,6 +604,8 @@ export interface KidemIhbarInput {
   istenCikis: string;
   giydirilmisBrut: number;
   fesihNedeni: FesihNedeni;
+  /** Elle girilen kıdem tazminatı tavanı; boş/0 ise fesih tarihine göre otomatik seçilir. */
+  tavan?: number;
 }
 
 export interface KidemResult {
@@ -631,7 +637,7 @@ export const FESIH_ADLARI: Record<FesihNedeni, string> = {
   erkekEvlenme: "Erkek işçinin evlenmesi (işçi feshi)",
   erkekAskerlik: "Erkek işçinin askerlik görevi (işçi feshi)",
   emeklilik: "Emeklilik / EYT (işçi feshi)",
-  oluyorlar: "",
+  oluyorlar: "İşçinin ölümü (mirasçılara ödenir)",
 };
 
 /** İş Kanunu m.17 ihbar süreleri (hafta):
@@ -668,7 +674,9 @@ export function hesaplaKidemIhbar(input: KidemIhbarInput): { kidem: KidemResult 
   if (ay < 0) { yil -= 1; ay += 12; }
   const toplamGun = Math.round((cikis.getTime() - giris.getTime()) / 86400000);
 
-  const tav = kidemTavani(cikis);
+  const tav = input.tavan != null && Number.isFinite(input.tavan) && input.tavan > 0
+    ? input.tavan
+    : kidemTavani(cikis);
   const gunlukBrut = input.giydirilmisBrut / 30;
   const tavanGunluk = tav / 30;
   const kullanilanGunluk = Math.min(gunlukBrut, tavanGunluk);

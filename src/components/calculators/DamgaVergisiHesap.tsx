@@ -11,7 +11,7 @@ const BELGE_TURLERI: { id: DamgaBelgeTuru; label: string }[] = [
   { id: "sozlesme", label: "Sözleşme (Akit) — binde 9,48" },
   { id: "ihale", label: "İhale Kararı — binde 5,69" },
   { id: "bordro", label: "Ücret Bordrosu — binde 7,59" },
-  { id: "makbuz", label: "Makbuz / Ödeme Emri — binde 7,59" },
+  { id: "makbuz", label: "Makbuz / Ödeme Emri — binde 9,48" },
   { id: "kefalet", label: "Kefalet / Teminat Senedi — binde 9,48" },
   { id: "teminatMektubu", label: "Banka Teminat Mektubu — binde 9,48" },
   { id: "bilanco", label: "Bilanço — maktu (2026: 616,30 TL)" },

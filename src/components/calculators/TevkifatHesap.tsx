@@ -176,7 +176,7 @@ function compute(
   /* TÜRMOB: GenelToplam = KDV Hariç + Hesaplanan KDV */
   const genelToplam = kdvHaric + hesaplananKdv;
   /* TÜRMOB: OdenecekTutar = KDV Dahil − Tevkifat */
-  const odenecekTutar = kdvDahil && tevkifVergi ? kdvDahil - tevkifVergi : 0;
+  const odenecekTutar = kdvDahil - tevkifVergi;
 
   return {
     kdvHaric,

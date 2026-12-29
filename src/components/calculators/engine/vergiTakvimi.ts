@@ -85,7 +85,7 @@ export function takvimYili(yil: number): TakvimKaydi[] {
     // Mayıs
     ...aylikSet(6, yil), ...EDEFTER(6, `Şubat ${yil}`),
     // Haziran
-    { ay: 6, gun: 17, ad: "Geçici Vergi Beyannamesi", kategori: "Vergi", periyot: "3 Aylık", not: `1. dönem geçici vergi (Ocak-Nisan ${yil}) — izleyen ikinci ayın 17'si` },
+    { ay: 6, gun: 17, ad: "Geçici Vergi Beyannamesi", kategori: "Vergi", periyot: "3 Aylık", not: `1. dönem geçici vergi (Ocak-Mart ${yil}) — izleyen ikinci ayın 17'si` },
     { ay: 6, gun: 17, ad: "Yurt İçi Asgari Kurumlar Vergisi (1. Geçici)", kategori: "Vergi", periyot: "3 Aylık", not: "1. dönem geçici vergi içinde asgari KV" },
     ...aylikSet(7, yil), ...EDEFTER(7, `Mart ${yil}`),
     // Temmuz
@@ -102,7 +102,7 @@ export function takvimYili(yil: number): TakvimKaydi[] {
     ...aylikSet(11, yil), ...EDEFTER(11, `Temmuz ${yil}`),
     // Kasım
     { ay: 11, gun: 2, ad: "GEKAP Beyannamesi (Temmuz-Ağustos-Eylül)", kategori: "Vergi", periyot: "3 Aylık", not: `3. dönem — 31 Ekim tatil ise ilk iş günü.` },
-    { ay: 11, gun: 17, ad: "Geçici Vergi Beyannamesi", kategori: "Vergi", periyot: "3 Aylık", not: `2. dönem geçici vergi (Mayıs-Eylül ${yil}) — izleyen ikinci ayın 17'si` },
+    { ay: 11, gun: 17, ad: "Geçici Vergi Beyannamesi", kategori: "Vergi", periyot: "3 Aylık", not: `2. dönem geçici vergi (Nisan-Haziran ${yil}) — izleyen ikinci ayın 17'si` },
     { ay: 11, gun: 17, ad: "Yurt İçi Asgari Kurumlar Vergisi (2. Geçici)", kategori: "Vergi", periyot: "3 Aylık", not: "2. dönem geçici vergi içinde asgari KV" },
     { ay: 11, gun: 26, ad: "3 Aylık Muhtasar Beyannamesi", kategori: "Vergi", periyot: "3 Aylık", not: `Temmuz-Eylül ${yil} dönemi (10 ve daha az işçi)` },
     { ay: 11, gun: 26, ad: "GVK Geçici 67. Madde Stopaj Beyannamesi", kategori: "Vergi", periyot: "3 Aylık", not: `${yil} 3. dönem (Temmuz-Eylül)` },

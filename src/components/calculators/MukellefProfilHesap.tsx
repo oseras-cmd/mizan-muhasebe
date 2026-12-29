@@ -49,7 +49,7 @@ const PROfiller: Record<SirketTipi, Profil> = {
       { ad: "Kurumlar vergisi oranı", deger: "%25" },
       { ad: "Finansman gider kısıtlaması (KVK 11/1-i)", deger: "Asan kısım finansman giderinin %10'u KKEG" },
       { ad: "Binek oto amortisman sınırı (2026)", deger: `${PARAMS_2026.BINEK_AMORTISMAN_SINIR_2026.toLocaleString("tr-TR")} TL (tahmini)` },
-      { ad: "KDV indirim sınırı (binek oto)", deger: `${PARAMS_2026.BINEK_KDV_SINIR.toLocaleString("tr-TR")} TL` },
+      { ad: "Binek oto iktisabında KDV (KDVK 30/b)", deger: "İndirilemez; KKEG değil, maliyete/gidere eklenir" },
       { ad: "SGK işveren payı", deger: "%20,5 (5 puanlık indirimli %15,5)" },
       { ad: "Brüt asgari ücret (2026)", deger: `${PARAMS_2026.ASGARI_UCRET_BRUT.toLocaleString("tr-TR")} TL` },
       { ad: "e-Belge zorunluluğu", deger: "Ciro eşiği aşan mükelleflerde e-fatura/e-defter zorunlu" },

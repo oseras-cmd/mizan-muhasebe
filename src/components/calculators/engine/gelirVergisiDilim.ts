@@ -99,12 +99,16 @@ export interface AyDetay {
   /** 1 = Ocak … 12 = Aralık */
   ay: number;
   brüt: number;
-  /** Bu ayın GV matrahı */
+  /** Bu ayın GV matrahı (istisna öncesi tam matrah) */
   matrah: number;
-  /** Yıl başından bu aya kadar kümülatif matrah */
+  /** Yıl başından bu aya kadar kümülatif matrah (istisna öncesi tam matrahla birikir) */
   kumMatrah: number;
-  /** Bu ay kesilen gelir vergisi */
+  /** Bu ay kesilen gelir vergisi (asgari ücret istisnası mahsup edildikten sonra) */
   gv: number;
+  /** Bu ay mahsup edilen asgari ücret gelir vergisi istisnası (TL vergi tutarı) */
+  istisna: number;
+  /** Bu ay kesilen SGK + işsizlik işçi payı */
+  sgkIsci: number;
   /** Bu ay kesilen damga vergisi (binde 7,59) */
   damga: number;
   /** Bu ayın matrahının içinde bulunduğu dilim */
@@ -172,6 +176,8 @@ export function simuleEt(g: AylikGirdi): AyDetay[] {
         matrah: 0,
         kumMatrah,
         gv: 0,
+        istisna: 0,
+        sgkIsci: 0,
         damga: 0,
         dilim: oncekiDilim,
         atladi: false,
@@ -181,12 +187,13 @@ export function simuleEt(g: AylikGirdi): AyDetay[] {
       continue;
     }
 
+    const ucret = g.gelirTuru === "ucret";
     const zamUygula = g.zamOrani > 0 && g.zamAyi > 0 && ay >= g.zamAyi;
     const carpan = zamUygula ? 1 + g.zamOrani / 100 : 1;
     const brüt = g.aylikBrut * carpan + ikramiyeAylik * (ikramiyeAyBaglanti.has(ay) ? 1 : 0);
 
-    // SGK primi tavanlı
-    const sgkMatrah = Math.min(brüt, SGK_TAVAN_AYLIK);
+    // SGK primi yalnızca ücret gelirinde kesilir; tavanlı.
+    const sgkMatrah = ucret ? Math.min(brüt, SGK_TAVAN_AYLIK) : 0;
     const sgkIsci = sgkMatrah * SGK_ISCI_ORAN;
 
     // GV matrahı = brüt − SGK işçi − engelli ind. − sigorta − sendika
@@ -194,10 +201,9 @@ export function simuleEt(g: AylikGirdi): AyDetay[] {
       0,
       brüt - sgkIsci - g.engelliIndirimi - g.sigortaPrimi - g.sendikaAidati,
     );
-    // Asgari ücret istisnası: asgari ücrete isabet eden kısım vergiden muaf
-    const istisnaTutar = Math.min(istisna, hamMatrah);
-    const matrah = hamMatrah - istisnaTutar;
+    const matrah = hamMatrah;
     const oncekiKum = kumMatrah;
+    // Kümülatif matrah istisna öncesi tam matrahla birikir (gerçek bordro uygulaması).
     kumMatrah += matrah;
 
     // Kümülatif matrah üzerinden bu ayın vergisi:
@@ -218,14 +224,30 @@ export function simuleEt(g: AylikGirdi): AyDetay[] {
 
     const simdiki = vergiHesapla(kumMatrah);
     const onceki = vergiHesapla(oncekiKum);
-    const gv = Math.max(0, simdiki.toplam - onceki.toplam);
+    const gvBrut = Math.max(0, simdiki.toplam - onceki.toplam);
 
-    // Damga vergisi: asgari ücrete isabet eden kısım istisna
-    const damgaMatrahi = g.asgariIstisna ? Math.max(0, brüt - ASGARI_UCRET_BRUT) : brüt;
+    // Asgari ücret istisnası (GVK ek md.): asgari ücretin matrahına (28.075,50) isabet eden
+    // gelir vergisi mahsup edilir. İstisna, ayın matrahının ilk asgari ücret dilimine isabet
+    // eden vergi kadardır: vergi(öncekiKum + asgariMatrah) − vergi(öncekiKum).
+    const istisnaTutar =
+      ucret && g.asgariIstisna
+        ? Math.min(
+            gvBrut,
+            Math.max(0, vergiHesapla(oncekiKum + istisna).toplam - onceki.toplam),
+          )
+        : 0;
+    const gv = Math.max(0, gvBrut - istisnaTutar);
+
+    // Damga vergisi: yalnızca ücrette; asgari ücrete isabet eden kısım istisna
+    const damgaMatrahi = !ucret
+      ? 0
+      : g.asgariIstisna
+        ? Math.max(0, brüt - ASGARI_UCRET_BRUT)
+        : brüt;
     const damga = damgaMatrahi * DAMGA_ORAN;
 
     const net = brüt - sgkIsci - gv - damga;
-    // İşveren maliyeti: brüt + işveren SGK %21,75 + işsizlik %2 (2026, tavanlı).
+    // İşveren maliyeti: brüt + işveren SGK %21,75 + işsizlik %2 (2026, tavanlı, yalnızca ücret).
     // Damga vergisi ücretten kesilir, işverene ek maliyet değildir.
     const sgkIsveren = sgkMatrah * 0.2375;
     const isverenMaliyet = brüt + sgkIsveren;
@@ -236,6 +258,8 @@ export function simuleEt(g: AylikGirdi): AyDetay[] {
       matrah,
       kumMatrah,
       gv,
+      istisna: istisnaTutar,
+      sgkIsci,
       damga,
       dilim: simdiki.dilim,
       atladi: simdiki.dilim > oncekiDilim,
@@ -266,13 +290,11 @@ export function yilOzeti(detay: AyDetay[]): YilSonuOzet {
   const toplamMatrah = toplam((d) => d.matrah);
   const toplamGv = toplam((d) => d.gv);
   const toplamDamga = toplam((d) => d.damga);
-  const toplamSgkIsci = toplam(
-    (d) => Math.min(d.brüt, SGK_TAVAN_AYLIK) * SGK_ISCI_ORAN,
-  );
+  const toplamSgkIsci = toplam((d) => d.sgkIsci);
   return {
     yillikBrut,
     toplamMatrah,
-    toplamIstisna: yillikBrut - toplamMatrah - toplamSgkIsci,
+    toplamIstisna: toplam((d) => d.istisna),
     toplamGv,
     toplamDamga,
     efektifOran: toplamMatrah > 0 ? toplamGv / toplamMatrah : 0,

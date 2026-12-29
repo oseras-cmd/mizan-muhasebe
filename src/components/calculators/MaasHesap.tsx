@@ -338,8 +338,9 @@ export function MaasHesap() {
           2026 bordro parametreleri: SGK işçi payı %14 + işsizlik %1; işveren payı %21,75 +
           işsizlik %2 (5 puanlık indirimli oran %16,75 + %2), prime esas kazanç tavanı 297.270 ₺/ay.
           Gelir vergisi kümülatif olarak hesaplanır (2026 tarifesi: %15 / %20 / %27 / %35 / %40),
-          damga vergisi binde 7,59'dur. Asgari ücretin GV ve damga vergisi matrahına dâhil edilmeyen
-          kısmı istisnadır (GVK ek madde). Hesaplama bilgi amaçlıdır, resmî bordro yerine geçmez.
+          damga vergisi binde 7,59'dur. Kümülatif matrah istisna öncesi tam matrahla birikir; asgari
+          ücretin matrahına (28.075,50 ₺) isabet eden gelir vergisi mahsup edilir (GVK ek madde).
+          Hesaplama bilgi amaçlıdır, resmî bordro yerine geçmez.
         </InfoNote>
       </div>
     </div>

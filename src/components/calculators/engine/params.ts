@@ -36,7 +36,6 @@ export const PARAMS_2026 = {
   // Binek oto amortisman sınırı 2026 tahmini (2025: 611.000)
   BINEK_AMORTISMAN_SINIR_2025: 611000,
   BINEK_AMORTISMAN_SINIR_2026: 677000,
-  BINEK_KDV_SINIR: 840000,
 
   // Devlet memuru en yüksek gündelik (harcırah istisnası) — 2026
   DEVLET_GUNDELIK: 900,
@@ -48,6 +47,7 @@ export const PARAMS_2026 = {
   DV_SOZLESME: 9.48,
   DV_IHALE: 5.69,
   DV_BORDRO: 7.59,
+  DV_MAKBUZ: 9.48, // makbuz / ödeme emri (1 sayılı tarife, IV/1)
   DV_KEFALET: 9.48,
   DV_MAKTU_BILANCO: 616.3,
   DV_MAKTU_GELIR_TABLOSU: 294.2,

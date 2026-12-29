@@ -4,6 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useMemo, useRef, useState } from "react";
 import { CalcCard, Field, PrintHeader, ResultBox, ResultRow, ResultTotalRow, InfoNote } from "./shared";
 import { hesaplaKidemIhbar, FESIH_ADLARI, type FesihNedeni } from "./engine/calcEngine";
+import { kidemTavani } from "./engine/params";
 import { CalcActions } from "./engine/CalcActions";
 
 export function KidemIhbarHesap() {
@@ -13,11 +14,15 @@ export function KidemIhbarHesap() {
   const [yemek, setYemek] = useState("2200");
   const [yol, setYol] = useState("2200");
   const [digerYardim, setDigerYardim] = useState("0");
-  const [tavan, setTavan] = useState("73729.87");
+  // Elle değiştirilmedikçe fesih tarihine göre otomatik tavan kullanılır.
+  const [tavanElle, setTavanElle] = useState<string | null>(null);
   const [fesih, setFesih] = useState<FesihNedeni>("isverenFeshi");
   const areaRef = useRef<HTMLDivElement>(null);
 
   const giydirilmis = parseTurkishNumber(brutMaas) + parseTurkishNumber(yemek) + parseTurkishNumber(yol) + parseTurkishNumber(digerYardim);
+  const otomatikTavan = kidemTavani(istenCikis);
+  const tavanGoster = tavanElle ?? otomatikTavan.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tavanDegeri = tavanElle == null ? otomatikTavan : parseTurkishNumber(tavanElle);
   const result = useMemo(
     () =>
       hesaplaKidemIhbar({
@@ -25,8 +30,9 @@ export function KidemIhbarHesap() {
         istenCikis,
         giydirilmisBrut: giydirilmis,
         fesihNedeni: fesih,
+        tavan: tavanDegeri,
       }),
-    [iseGiris, istenCikis, giydirilmis, fesih],
+    [iseGiris, istenCikis, giydirilmis, fesih, tavanDegeri],
   );
 
   const fmt = (v: number) => `${v.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ₺`;
@@ -130,8 +136,8 @@ export function KidemIhbarHesap() {
             <Field label="Diğer Sosyal Yardımlar (₺/ay)">
               <Input type="text" inputMode="decimal" value={digerYardim} onChange={(e) => setDigerYardim(formatInputValue(e.target.value))} className="tabular-nums" />
             </Field>
-            <Field label="Kıdem Tazminatı Tavanı (₺)" hint="Fesih dönemine göre otomatik önerilir">
-              <Input type="text" inputMode="decimal" value={tavan} onChange={(e) => setTavan(formatInputValue(e.target.value))} className="tabular-nums" />
+            <Field label="Kıdem Tazminatı Tavanı (₺)" hint="Fesih dönemine göre otomatik; değiştirebilirsiniz">
+              <Input type="text" inputMode="decimal" value={tavanGoster} onChange={(e) => setTavanElle(formatInputValue(e.target.value))} className="tabular-nums" />
             </Field>
           </div>
 

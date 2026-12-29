@@ -1,7 +1,7 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useMemo, useRef, useState } from "react";
 import { CalcCard, Field, PrintHeader, InfoNote } from "./shared";
-import { TAKVIM_UNIQUE, takvimSiradaki, takvimSonraki, AY_ADLARI, type TakvimKaydi } from "./engine/vergiTakvimi";
+import { takvimYiliCached, takvimSiradaki, takvimSonraki, AY_ADLARI, type TakvimKaydi } from "./engine/vergiTakvimi";
 import { CalcActions } from "./engine/CalcActions";
 import { cn } from "@/lib/utils";
 import { CalendarClock } from "lucide-react";
@@ -23,6 +23,7 @@ export function VergiTakvimiHesap() {
   const siradaki = useMemo(() => takvimSiradaki({ periyot }, bugun), [periyot, bugun]);
   const sonraki = useMemo(() => takvimSonraki({ periyot }, bugun), [periyot, bugun]);
   const takvimYil = siradaki[0]?.tarih.getFullYear() ?? bugun.getFullYear();
+  const yilKayitlari = useMemo(() => takvimYiliCached(takvimYil), [takvimYil]);
 
   // Ay bazlı gruplama (sadece gelecek/bugün)
   const ayGruplari = useMemo(() => {
@@ -121,7 +122,7 @@ export function VergiTakvimiHesap() {
               </Select>
             </Field>
             <p className="self-end text-xs text-muted-foreground sm:col-span-2">
-              {TAKVIM_UNIQUE.length} kayıtlı yükümlülük · {siradaki.length} tanesi sırada
+              {yilKayitlari.length} kayıtlı yükümlülük · {siradaki.length} tanesi sırada
             </p>
           </div>
 
@@ -134,7 +135,7 @@ export function VergiTakvimiHesap() {
                 <div key={ay}>
                   <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
                     <CalendarClock className="size-4 text-muted-foreground" />
-                    {AY_ADLARI[ay - 1]} {2026}
+                    {AY_ADLARI[ay - 1]} {takvimYil}
                     <span className="text-xs font-normal text-muted-foreground">({items.length} bildirim)</span>
                   </p>
                   <div className="overflow-hidden rounded-lg border">
@@ -177,10 +178,10 @@ export function VergiTakvimiHesap() {
 
           {/* Yıllık özet: 12 aylık grid */}
           <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">2026 Yıllık Görünüm — her ayın yükümlülük sayısı</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{takvimYil} Yıllık Görünüm — her ayın yükümlülük sayısı</p>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-12">
               {AY_ADLARI.map((m, idx) => {
-                const sayi = TAKVIM_UNIQUE.filter((k) => k.ay === idx + 1).length;
+                const sayi = yilKayitlari.filter((k) => k.ay === idx + 1).length;
                 const gecmis = idx + 1 < bugun.getMonth() + 1;
                 return (
                   <div key={m} className={cn("rounded-lg border px-2 py-2 text-center", gecmis && "opacity-40")}>

@@ -1,10 +1,10 @@
-import { formatInputValue, formatNumberInput, parseTurkishNumber, todayIso } from "@/lib/finance/format";
+import { formatInputValue, formatNumberInput, parseTurkishNumber } from "@/lib/finance/format";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CalcCard, Field, PrintHeader, ResultBox, ResultRow, ResultTotalRow, InfoNote } from "./shared";
 import { useTcmbRates } from "@/lib/finance/tcmbRates";
 import { CalcActions } from "./engine/CalcActions";
@@ -26,14 +26,15 @@ interface GbSatir {
 
 export function IbkbHesap() {
   const { data } = useTcmbRates();
-  const [kurTarihi, setKurTarihi] = useState(todayIso());
   const [tutar, setTutar] = useState("100000");
   const [kaynak, setKaynak] = useState("EUR");
   const [hedef, setHedef] = useState("USD");
-  const [intacTarihi, setIntacTarihi] = useState(todayIso());
-  const [tahsilTarihi, setTahsilTarihi] = useState(todayIso());
   const [kfDoviz, setKfDoviz] = useState("USD");
   const [kfTutar, setKfTutar] = useState("100000");
+  // İntaç ve tahsil tarihlerindeki TCMB alış kurları elle girilir (iki ayrı tarih kuru).
+  const [intacKurStr, setIntacKurStr] = useState("");
+  const [tahsilKurStr, setTahsilKurStr] = useState("");
+  const kurDoldu = useRef(false);
   const [unvan, setUnvan] = useState("");
   const [vkn, setVkn] = useState("");
   const [banka, setBanka] = useState("");
@@ -58,15 +59,30 @@ export function IbkbHesap() {
       ? null
       : { tl: girilen * kaynakKur, cevrilmis: (girilen * kaynakKur) / hedefKur };
 
-  // Kur farkı: intaç → tahsil (aynı döviz)
+  // Kur farkı: intaç → tahsil iki ayrı TCMB alış kuru üzerinden
   const kfTutarNum = parseTurkishNumber(kfTutar);
-  const intacKur = kurGet(kfDoviz);
-  // intaç ve tahsil kuru aynı servisten geldiği için gerçek senaryoda kullanıcı iki farklı tarih kuru girer;
-  // canlı kur tek tarih sunduğu için iki tarih arası farkı elle girebilme yerine gösterge amaçlı aynı kur kullanılır.
+  const intacKur = parseTurkishNumber(intacKurStr);
+  const tahsilKur = parseTurkishNumber(tahsilKurStr);
   const kurFarkiSonuc =
-    !Number.isFinite(kfTutarNum) || kfTutarNum <= 0 || intacKur == null
+    !Number.isFinite(kfTutarNum) || kfTutarNum <= 0 ||
+    !Number.isFinite(intacKur) || intacKur <= 0 ||
+    !Number.isFinite(tahsilKur) || tahsilKur <= 0
       ? null
-      : { intacTL: kfTutarNum * intacKur, tahsilTL: kfTutarNum * intacKur, fark: 0 };
+      : {
+          intacTL: kfTutarNum * intacKur,
+          tahsilTL: kfTutarNum * tahsilKur,
+          fark: kfTutarNum * (tahsilKur - intacKur),
+        };
+
+  // Canlı kur yüklendiğinde, kullanıcı değiştirmediyse kur alanlarını doldur (güncelleme kolaylığı).
+  const canliKfKur = kurGet(kfDoviz);
+  useEffect(() => {
+    if (kurDoldu.current || canliKfKur == null) return;
+    kurDoldu.current = true;
+    const s = canliKfKur.toLocaleString("tr-TR", { maximumFractionDigits: 4 });
+    setIntacKurStr((v) => (v === "" ? s : v));
+    setTahsilKurStr((v) => (v === "" ? s : v));
+  }, [canliKfKur]);
 
   // Zorunlu satış tablosu
   const zorunluOranNum = parseTurkishNumber(zorunluOran) / 100 || 0;
@@ -151,13 +167,9 @@ export function IbkbHesap() {
                 );
               })}
             </div>
-            <Field label="Kur Tarihi">
-              <Input type="date" value={kurTarihi} onChange={(e) => setKurTarihi(e.target.value)} className="mt-2 w-48" />
-            </Field>
             <p className="mt-2 text-xs text-muted-foreground">
-              Hafta sonu / resmî tatil seçilirse bir önceki iş gününün bülteni kullanılır. İBKB-DAB işlemlerinde
-              döviz <strong>alış</strong> kuru esas alınır. Bu sürüm canlı güncel kuru kullanır; geçmiş tarihli
-              arşiv kuru TCMB bağlantısı gerektirir.
+              İBKB-DAB işlemlerinde döviz <strong>alış</strong> kuru esas alınır. Bu bölüm canlı TCMB kurlarını
+              gösterir; geçmiş tarihli işlemler için kur farkı bölümünde tarihlere ait alış kurlarını elle girin.
             </p>
           </div>
 
@@ -196,13 +208,7 @@ export function IbkbHesap() {
           {/* 3. Kur farkı */}
           <div className="rounded-lg border bg-card p-4">
             <p className="text-sm font-semibold">3. Kur Farkı Hesabı — İntaç → Tahsil · 646/656</p>
-            <div className="mt-3 grid items-end gap-3 sm:grid-cols-4">
-              <Field label="İntaç (Fiilî İhraç) Tarihi">
-                <Input type="date" value={intacTarihi} onChange={(e) => setIntacTarihi(e.target.value)} />
-              </Field>
-              <Field label="Tahsil Tarihi">
-                <Input type="date" value={tahsilTarihi} onChange={(e) => setTahsilTarihi(e.target.value)} />
-              </Field>
+            <div className="mt-3 grid items-end gap-3 sm:grid-cols-3 lg:grid-cols-5">
               <Field label="Döviz">
                 <Select value={kfDoviz} onValueChange={setKfDoviz}>
                   <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
@@ -212,17 +218,30 @@ export function IbkbHesap() {
               <Field label="Tutar">
                 <Input type="text" inputMode="decimal" value={kfTutar} onChange={(e) => setKfTutar(formatInputValue(e.target.value))} className="tabular-nums" />
               </Field>
+              <Field label="İntaç Tarihi TCMB Alış Kuru (₺)">
+                <Input type="text" inputMode="decimal" value={intacKurStr} onChange={(e) => setIntacKurStr(formatInputValue(e.target.value))} className="tabular-nums" />
+              </Field>
+              <Field label="Tahsil Tarihi TCMB Alış Kuru (₺)">
+                <Input type="text" inputMode="decimal" value={tahsilKurStr} onChange={(e) => setTahsilKurStr(formatInputValue(e.target.value))} className="tabular-nums" />
+              </Field>
             </div>
-            {kurFarkiSonuc && intacKur != null && (
+            {kurFarkiSonuc ? (
               <div className="mt-3 rounded-md bg-muted/40 px-4 py-3 text-xs leading-6">
                 <div>İntaç TL karşılığı: <strong>{fmt(kurFarkiSonuc.intacTL)} ₺</strong> (kur {intacKur.toLocaleString("tr-TR", { minimumFractionDigits: 4 })})</div>
-                <div>Tahsil TL karşılığı: <strong>{fmt(kurFarkiSonuc.tahsilTL)} ₺</strong></div>
+                <div>Tahsil TL karşılığı: <strong>{fmt(kurFarkiSonuc.tahsilTL)} ₺</strong> (kur {tahsilKur.toLocaleString("tr-TR", { minimumFractionDigits: 4 })})</div>
+                <div className={`mt-1 font-semibold ${kurFarkiSonuc.fark > 0 ? "text-emerald-700" : kurFarkiSonuc.fark < 0 ? "text-destructive" : ""}`}>
+                  Kur farkı: {kurFarkiSonuc.fark > 0 ? "+" : ""}{fmt(kurFarkiSonuc.fark)} ₺
+                  {kurFarkiSonuc.fark > 0 ? " — 646 Kambiyo Kârı" : kurFarkiSonuc.fark < 0 ? " — 656 Kambiyo Zararı" : ""}
+                </div>
                 <div className="mt-1 text-muted-foreground">
-                  Kur farkı = Tutar × (Tahsil kuru − İntaç kuru). Pozitifse 646 Kambiyo Kârı, negatifse 656
-                  Kambiyo Zararı kaydedilir. Hasılat intaç tarihindeki, tahsilat tahsil tarihindeki TCMB döviz
-                  alış kuruyla değerlenir — iki tarihli arşiv kurunu TCMB sitesinden teyit ediniz.
+                  Kur farkı = Tutar × (Tahsil kuru − İntaç kuru). Hasılat intaç tarihindeki, tahsilat tahsil
+                  tarihindeki TCMB döviz alış kuruyla değerlenir; kurları TCMB arşivinden teyit ediniz.
                 </div>
               </div>
+            ) : (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Kur farkı için intaç ve tahsil tarihlerindeki TCMB alış kurlarını girin.
+              </p>
             )}
           </div>
 

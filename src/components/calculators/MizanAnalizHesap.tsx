@@ -30,20 +30,32 @@ function sheetToMizan(wb: XLSX.WorkBook, sheetName: string): MizanSatir[] | null
   for (const row of json) {
     const keys = Object.keys(row);
     const norm = (s: string) => s.toLocaleLowerCase("tr-TR").replace(/[ışğüöçıİ]/g, "").replace(/\s+/g, "");
-    const findKey = (patterns: string[]) => keys.find((k) => patterns.some((p) => norm(k).includes(p)));
-    const kodK = findKey(["hesapkodu", "kod", "hesap"]) ?? keys[0];
-    const adK = findKey(["hesapadi", "ad", "aciklama"]) ?? keys[1];
-    const btK = findKey(["borctoplam", "borc"]);
-    const atK = findKey(["alacktoplam", "alack", "alacakt"]);
-    const bbK = findKey(["borcbakiye"]);
-    const abK = findKey(["alackbakiye", "alacakbakiye"]);
+    // Sütun eşleştirme: "Borç Toplamı" ile "Borç Bakiye" birbirine karışmasın diye
+    // önce tam ad, sonra içeren ad aranır.
+    const first = (pred: (n: string) => boolean) => keys.find((k) => pred(norm(k)));
+    const kodK =
+      first((n) => n.includes("hesapkodu") || n.includes("hesapno") || n.includes("kod")) ?? keys[0];
+    const adK =
+      first((n) => n.includes("hesapadi") || n.includes("hesapad") || n.includes("aciklama") || n === "ad") ?? keys[1];
+    const btK =
+      first((n) => n.includes("borctoplam")) ??
+      first((n) => n.includes("borc") && !n.includes("bakiye"));
+    const atK =
+      first((n) => n.includes("alacaktoplam")) ??
+      first((n) => n.includes("alacak") && !n.includes("bakiye"));
+    const bbK = first((n) => n.includes("borcbakiye"));
+    const abK = first((n) => n.includes("alacakbakiye"));
     const hesap = String(row[kodK] ?? "").trim();
     if (!hesap) continue;
     const num = (k?: string) => (k ? (typeof row[k] === "number" ? (row[k] as number) : parseTurkishNumber(String(row[k] ?? "0")) || 0) : 0);
+    const borcToplam = num(btK);
+    const alacakToplam = num(atK);
+    const bakiyeVar = bbK != null || abK != null;
     yeni.push({
-      hesap, ad: String(row[adK] ?? ""),
-      borcToplam: num(btK), alacakToplam: num(atK),
-      borcBakiye: num(bbK), alacakBakiye: num(abK),
+      hesap, ad: adK ? String(row[adK] ?? "") : "",
+      borcToplam, alacakToplam,
+      borcBakiye: bakiyeVar ? num(bbK) : Math.max(0, borcToplam - alacakToplam),
+      alacakBakiye: bakiyeVar ? num(abK) : Math.max(0, alacakToplam - borcToplam),
     });
   }
   return yeni.length > 0 ? yeni : null;

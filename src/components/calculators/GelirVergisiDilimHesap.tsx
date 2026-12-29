@@ -136,7 +136,7 @@ export function GelirVergisiDilimHesap() {
       rows: [
         ["Yıllık Brüt", Number(ozet.yillikBrut.toFixed(2))],
         ["Toplam GV Matrahı", Number(ozet.toplamMatrah.toFixed(2))],
-        ["Asgari Ücret İstisnası", Number(ozet.toplamIstisna.toFixed(2))],
+        ["Asgari Ücret GV İstisnası (mahsup edilen vergi)", Number(ozet.toplamIstisna.toFixed(2))],
         ["Toplam Gelir Vergisi", Number(ozet.toplamGv.toFixed(2))],
         ["Toplam Damga Vergisi", Number(ozet.toplamDamga.toFixed(2))],
         ["Toplam SGK (İşçi)", Number(ozet.toplamSgkIsci.toFixed(2))],
@@ -147,7 +147,7 @@ export function GelirVergisiDilimHesap() {
       notes: [
         "2026 tarifesi: GVK m.103 — Gelir Vergisi Genel Tebliği (Seri No: 332).",
         "SGK işçi %15 (işsizlik dâhil, tavan 297.270 ₺/ay), damga binde 7,59.",
-        "Asgari ücret istisnası: asgari ücrete isabet eden GV + damga muaf (GVK ek md.).",
+        "Asgari ücret istisnası: kümülatif matrah tam matrahla birikir; asgari ücretin matrahına (28.075,50 ₺) isabet eden gelir vergisi mahsup edilir. Damgada asgari ücrete isabet eden kısım istisnadır.",
       ],
     },
     {
@@ -369,12 +369,12 @@ export function GelirVergisiDilimHesap() {
       {/* Yıl sonu özeti */}
       <ResultBox className="mt-6">
         <ResultRow label="Yıllık Brüt" value={`${formatNumber(ozet.yillikBrut)} ₺`} />
-        <ResultRow
-          label="Asgari Ücret İstisnası"
-          value={ozet.toplamIstisna > 0 ? `−${formatNumber(ozet.toplamIstisna)} ₺` : "—"}
-        />
         <ResultRow label="Toplam GV Matrahı" value={`${formatNumber(ozet.toplamMatrah)} ₺`} />
-        <ResultRow label="Toplam Gelir Vergisi" value={`${formatNumber(ozet.toplamGv)} ₺`} />
+        <ResultRow
+          label="Asgari Ücret GV İstisnası (mahsup edilen vergi)"
+          value={ozet.toplamIstisna > 0 ? `${formatNumber(ozet.toplamIstisna)} ₺` : "—"}
+        />
+        <ResultRow label="Toplam Gelir Vergisi (istisna sonrası)" value={`${formatNumber(ozet.toplamGv)} ₺`} />
         <ResultRow label="Toplam Damga Vergisi" value={`${formatNumber(ozet.toplamDamga)} ₺`} />
         <ResultRow label="Toplam SGK (İşçi)" value={`${formatNumber(ozet.toplamSgkIsci)} ₺`} />
         <ResultTotalRow
@@ -541,9 +541,11 @@ export function GelirVergisiDilimHesap() {
         <InfoNote>
           2026 tarifesi GVK m.103, Gelir Vergisi Genel Tebliği (Seri No: 332) — 31.12.2025 tarihli
           Resmî Gazete. Ücret ile ücret dışı tarifeler 3. dilimden itibaren farklıdır (1.500.000 ₺ /
-          1.000.000 ₺ eşiği). SGK işçi payı %15 (tavan 297.270 ₺/ay), damga vergisi binde 7,59;
-          asgari ücrete isabet eden GV ve damga istisnadır. Bu hesaplama bilgi amaçlıdır, resmi
-          bordro yerine geçmez.
+          1.000.000 ₺ eşiği). Ücrette SGK işçi payı %15 (tavan 297.270 ₺/ay), damga vergisi binde 7,59.
+          Kümülatif matrah istisna öncesi tam matrahla birikir; asgari ücretin matrahına (28.075,50 ₺)
+          isabet eden gelir vergisi mahsup edilir, damgada asgari ücrete isabet eden kısım istisnadır.
+          Ücret dışı gelirde SGK, damga ve asgari ücret istisnası uygulanmaz. Bu hesaplama bilgi
+          amaçlıdır, resmi bordro yerine geçmez.
         </InfoNote>
       </div>
     </div>

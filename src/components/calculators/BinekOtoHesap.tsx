@@ -52,7 +52,7 @@ export function BinekOtoHesap() {
       rows: [
         ["Amortisman (yıllık)", result?.yillikAmortisman ?? 0, (result?.yillikAmortisman ?? 0) - (result?.amortismanKKEG ?? 0), result?.amortismanKKEG ?? 0],
         ["Kiralama (yıllık)", result?.kiraYillik ?? 0, (result?.kiraYillik ?? 0) - (result?.kiraKKEG ?? 0), result?.kiraKKEG ?? 0],
-        ["Yakıt / Bakım", parseTurkishNumber(yillikYakit), result?.yakitIndirilebilir ?? 0, result?.yakitKKEG ?? 0],
+        ["Yakıt / Bakım (indirilebilir %70)", parseTurkishNumber(yillikYakit), result?.yakitIndirilebilir ?? 0, result?.yakitKKEG ?? 0],
       ],
       footers: [
         `Toplam KKEG: ${(result?.toplamKKEG ?? 0).toFixed(2)} TL`,
@@ -60,8 +60,8 @@ export function BinekOtoHesap() {
       ],
       notes: [
         `Amortisman sınırı ${yil}: ${(yil === "2025" ? PARAMS_2026.BINEK_AMORTISMAN_SINIR_2025 : PARAMS_2026.BINEK_AMORTISMAN_SINIR_2026).toLocaleString("tr-TR")} TL (KDV hariç).`,
-        `KDV indirim üst sınırı: ${PARAMS_2026.BINEK_KDV_SINIR.toLocaleString("tr-TR")} TL (KDV+ÖTV dahil alış).`,
-        "GVK m.40/5 ve m.68/5: Sınırlı imtiyazlı gelir ve kurum vergisi mükelleflerinde binek otomobil giderleri sınırlıdır.",
+        "KDVK 30/b: Binek otomobilin iktisabında ödenen KDV indirilemez (kiralama/işletme faaliyeti hariç); KKEG değildir, maliyete veya gidere eklenir.",
+        "GVK m.40/5 ve m.68/5: Binek otomobil giderlerinin (yakıt, bakım, onarım) en fazla %70'i indirilebilir; kira ve amortisman sınırları her yıl yeniden değerleme oranıyla güncellenir.",
       ],
     },
   ];
@@ -118,11 +118,9 @@ export function BinekOtoHesap() {
           </div>
 
           {result && (
-            <div className={cn("rounded-lg border px-4 py-3 text-sm", result.kdvIndirilebilir ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-800")}>
-              <strong>KDV İndirimi:</strong>{" "}
-              {result.kdvIndirilebilir
-                ? `Toplam alış (${result.toplamAlis.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ₺) KDV indirim sınırının altında — KDV tamamen indirilebilir.`
-                : `Toplam alış (${result.toplamAlis.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ₺) sınırı aşıyor — KDV'nin tamamı KKEG'dir.`}
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              <strong>KDV İndirimi:</strong> Binek otomobilin iktisabında ödenen KDV indirilemez (KDVK 30/b).
+              KDV KKEG değildir; maliyete veya gidere eklenir. Kiralama yoluyla edinimde KDV indirilebilir.
             </div>
           )}
 
@@ -130,7 +128,7 @@ export function BinekOtoHesap() {
             <ResultRow label="Amortisman Matrahı (sınır dahil)" value={result ? fmt(result.amortismanMatrahi) : "—"} />
             <ResultRow label="Yıllık Amortisman (5 yıl normal)" value={result ? fmt(result.yillikAmortisman) : "—"} />
             <ResultRow label="Kiralama (yıllık)" value={result ? fmt(result.kiraYillik) : "—"} />
-            <ResultRow label="Yakıt/Bakım İndirilebilir (%50)" value={result ? fmt(result.yakitIndirilebilir) : "—"} />
+            <ResultRow label="Yakıt/Bakım İndirilebilir (%70)" value={result ? fmt(result.yakitIndirilebilir) : "—"} />
             <ResultTotalRow label="Toplam KKEG" value={result ? fmt(result.toplamKKEG) : "—"} valueClassName="text-destructive" />
             <ResultTotalRow label="İndirilebilir Toplam" value={result ? fmt(result.toplamIndirilebilir) : "—"} />
           </ResultBox>
@@ -159,7 +157,7 @@ export function BinekOtoHesap() {
                   <td className="px-3 py-2 text-right tabular-nums text-destructive">{result ? fmt(result.kiraKKEG) : "—"}</td>
                 </tr>
                 <tr className="border-t">
-                  <td className="px-3 py-2">Yakıt / Bakım</td>
+                  <td className="px-3 py-2">Yakıt / Bakım (indirilebilir %70)</td>
                   <td className="px-3 py-2 text-right tabular-nums">{fmt(parseTurkishNumber(yillikYakit))}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{result ? fmt(result.yakitIndirilebilir) : "—"}</td>
                   <td className="px-3 py-2 text-right tabular-nums text-destructive">{result ? fmt(result.yakitKKEG) : "—"}</td>

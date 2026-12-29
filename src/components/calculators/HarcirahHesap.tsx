@@ -97,19 +97,7 @@ export function HarcirahHesap() {
         }
       >
         <div className="grid gap-6">
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Seyahat Türü (yeni personel için)">
-              <Select
-                defaultValue="yurtIci"
-                onValueChange={(v) => setPersoneller((l) => [...l, yeniPersonel(v as "yurtIci" | "yurtDisi")])}
-              >
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="yurtIci">Yurt içi</SelectItem>
-                  <SelectItem value="yurtDisi">Yurt dışı</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
+          <div className="grid gap-5">
             <div className="rounded-lg border bg-muted/30 px-4 py-3 text-xs leading-5 text-muted-foreground">
               GV istisna gündelik (yurt içi, ücretli/memur): <strong>{fmt(PARAMS_2026.DEVLET_GUNDELIK)}</strong> ·
               İstisna, devlet memuruna verilen en yüksek gündelik tutarının kendisiyle sınırlıdır; aşan kısım
@@ -136,6 +124,15 @@ export function HarcirahHesap() {
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <Field label="Ad">
                       <Input value={p.ad} onChange={(e) => update(p.id, { ad: e.target.value })} />
+                    </Field>
+                    <Field label="Seyahat Türü">
+                      <Select value={p.tur} onValueChange={(v) => update(p.id, { tur: v as HarcirahPersonel["tur"] })}>
+                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="yurtIci">Yurt içi</SelectItem>
+                          <SelectItem value="yurtDisi">Yurt dışı</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </Field>
                     <Field label="Personel Statüsü">
                       <Select value={p.statu} onValueChange={(v) => update(p.id, { statu: v as HarcirahPersonel["statu"] })}>
