@@ -88,6 +88,27 @@ describe("hesaplaKdvBeyanname", () => {
     });
     expect(r.toplamHesaplanan).toBe(20_000);
     expect(r.odenecek).toBe(12_000);
+    expect(r.alisKdvIndirilemez).toBe(0);
+  });
+
+  it("kısmi istisnada istisna payına düşen alış KDV'si indirilemez (site aracıyla aynı)", () => {
+    // Site örneği: satış %20 100.000, istisna 100.000, alış %20 60.000
+    // istisna oranı = 100.000 / 200.000 = 0,5 → alış KDV'si 12.000, indirilemez 6.000
+    // indirilecek = 6.000 → ödenecek = 20.000 − 6.000 = 14.000
+    const r = hesaplaKdvBeyanname({
+      ...EMPTY_KDV_INPUT,
+      satis20: 100_000,
+      istisnaSatis: 100_000,
+      istisnaTipi: "kismi",
+      alis20: 60_000,
+    });
+    expect(r.toplamHesaplanan).toBe(20_000);
+    expect(r.toplamIndirilecekAlis).toBe(12_000);
+    expect(r.istisnaOrani).toBeCloseTo(0.5, 10);
+    expect(r.alisKdvIndirilemez).toBe(6_000);
+    expect(r.alisKdvIndirilebilir).toBe(6_000);
+    expect(r.toplamIndirilecek).toBe(6_000);
+    expect(r.odenecek).toBe(14_000);
   });
 
   it("tablo yapısı doğru bölümleri içerir", () => {
@@ -118,6 +139,22 @@ describe("hesaplaKdvBeyanname", () => {
     expect(hesaplar).toContain("191");
     expect(hesaplar).toContain("360");
 
+    const toplamBorc = r.muhasebeKaydi.reduce((s, m) => s + m.borc, 0);
+    const toplamAlacak = r.muhasebeKaydi.reduce((s, m) => s + m.alacak, 0);
+    expect(Math.round(toplamBorc * 100) / 100).toBe(
+      Math.round(toplamAlacak * 100) / 100,
+    );
+  });
+
+  it("tevkifat muhasebe kaydı 193 hesabıyla ve dengeli oluşur", () => {
+    const r = hesaplaKdvBeyanname({
+      ...EMPTY_KDV_INPUT,
+      satis20: 100_000,
+      alis20: 40_000,
+      tevkifatSatis: 6_000,
+    });
+    const s193 = r.muhasebeKaydi.find((m) => m.hesap === "193");
+    expect(s193?.alacak).toBe(6_000);
     const toplamBorc = r.muhasebeKaydi.reduce((s, m) => s + m.borc, 0);
     const toplamAlacak = r.muhasebeKaydi.reduce((s, m) => s + m.alacak, 0);
     expect(Math.round(toplamBorc * 100) / 100).toBe(

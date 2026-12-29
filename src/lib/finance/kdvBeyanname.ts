@@ -5,7 +5,8 @@
  * birebir klonudur:
  *   • Hesaplanan KDV   = %1 + %10 + %20 satış matrahlarının KDV'si
  *   • İndirilecek KDV  = %1 + %10 + %20 alış matrahlarının KDV'si
- *   • İndirim toplamı  = alış KDV'si + önceki dönem devreden KDV
+ *   • Kısmi istisna (m.17) seçiliyse alış KDV'sinin istisna satış payına düşen kısmı indirilemez
+ *   • İndirim toplamı  = indirilebilir alış KDV'si + önceki dönem devreden KDV
  *   • Sonuç            = hesaplanan − indirilecek toplam − tevkifat kesintisi
  *   • Sonuç > 0  → Ödenecek KDV (ayın 28'ine kadar)
  *   • Sonuç < 0  → Sonraki aya devreden KDV
@@ -20,8 +21,10 @@ export interface KdvBeyannameInput {
   satis10: number;
   /** %20 KDV'li satış matrahı */
   satis20: number;
-  /** KDV'den istisna satışlar (KDV hesaplanmaz, yalnızca bilgi) */
+  /** KDV'den istisna satışlar (KDV hesaplanmaz) */
   istisnaSatis: number;
+  /** Tam istisna: alış KDV'si indirilebilir. Kısmi istisna (m.17): istisna payına düşen alış KDV'si indirilemez. */
+  istisnaTipi: "tam" | "kismi";
   /** Alış matrahları */
   alis1: number;
   alis10: number;
@@ -63,7 +66,14 @@ export interface KdvBeyannameResult {
   toplamHesaplanan: number;
   /** Alışlardan indirilecek KDV (orana göre kırılım) */
   indirilecekSatirlar: KdvRateRow[];
+  /** Alış KDV'si brüt toplamı (indirilemez pay düşülmeden önce) */
   toplamIndirilecekAlis: number;
+  /** İstisna satış oranı (kısmi istisnada > 0) */
+  istisnaOrani: number;
+  /** Kısmi istisna nedeniyle indirilemeyen alış KDV'si */
+  alisKdvIndirilemez: number;
+  /** Fiilen indirilebilen alış KDV'si */
+  alisKdvIndirilebilir: number;
   /** Alış KDV'si + önceki dönem devreden */
   toplamIndirilecek: number;
   tevkifat: number;
@@ -85,6 +95,8 @@ export function hesaplaKdvBeyanname(input: KdvBeyannameInput): KdvBeyannameResul
   const a1 = Math.max(0, input.alis1 || 0);
   const a10 = Math.max(0, input.alis10 || 0);
   const a20 = Math.max(0, input.alis20 || 0);
+  const istisna = Math.max(0, input.istisnaSatis || 0);
+  const istisnaTipi = input.istisnaTipi === "kismi" ? "kismi" : "tam";
   const devredenOnceki = Math.max(0, input.devredenOnceki || 0);
   const tevkifat = Math.max(0, input.tevkifatSatis || 0);
 
@@ -108,8 +120,15 @@ export function hesaplaKdvBeyanname(input: KdvBeyannameInput): KdvBeyannameResul
   ).filter((r) => r.matrah > 0);
   const toplamIndirilecekAlis = round2(indirilecekSatirlar.reduce((s, r) => s + r.kdv, 0));
 
-  /* ── Toplam indirim: alış KDV'si + önceki dönem devreden ── */
-  const toplamIndirilecek = round2(toplamIndirilecekAlis + devredenOnceki);
+  /* ── Kısmi istisna (m.17): istisna payına düşen alış KDV'si indirilemez ── */
+  const toplamSatis = s1 + s10 + s20 + istisna;
+  const istisnaOrani =
+    istisnaTipi === "kismi" && toplamSatis > 0 ? istisna / toplamSatis : 0;
+  const alisKdvIndirilemez = round2(toplamIndirilecekAlis * istisnaOrani);
+  const alisKdvIndirilebilir = round2(toplamIndirilecekAlis - alisKdvIndirilemez);
+
+  /* ── Toplam indirim: indirilebilir alış KDV'si + önceki dönem devreden ── */
+  const toplamIndirilecek = round2(alisKdvIndirilebilir + devredenOnceki);
 
   /* ── Sonuç: hesaplanan − indirilecek − tevkifat ── */
   const net = round2(toplamHesaplanan - toplamIndirilecek - tevkifat);
@@ -123,11 +142,25 @@ export function hesaplaKdvBeyanname(input: KdvBeyannameInput): KdvBeyannameResul
   for (const r of hesaplananSatirlar) {
     tablo.push({ kalem: `%${r.oran} KDV'li satış`, matrah: r.matrah, kdv: r.kdv });
   }
+  if (istisna > 0) {
+    tablo.push({
+      kalem: istisnaTipi === "kismi" ? "İstisna satışlar (kısmi istisna)" : "İstisna satışlar (tam istisna)",
+      matrah: istisna,
+      kdv: 0,
+    });
+  }
   tablo.push({ kalem: "Toplam Hesaplanan KDV", matrah: null, kdv: toplamHesaplanan, isTotal: true });
 
   tablo.push({ kalem: "İndirilecek KDV (Alışlar)", matrah: null, kdv: Number.NaN });
   for (const r of indirilecekSatirlar) {
     tablo.push({ kalem: `%${r.oran} KDV'li alış`, matrah: r.matrah, kdv: r.kdv });
+  }
+  if (alisKdvIndirilemez > 0) {
+    tablo.push({
+      kalem: "Kısmi istisnaya isabet eden indirilemez KDV",
+      matrah: null,
+      kdv: alisKdvIndirilemez,
+    });
   }
   if (devredenOnceki > 0) {
     tablo.push({ kalem: "Önceki dönemden devreden KDV", matrah: null, kdv: devredenOnceki });
@@ -146,12 +179,12 @@ export function hesaplaKdvBeyanname(input: KdvBeyannameInput): KdvBeyannameResul
     borc: toplamHesaplanan,
     alacak: 0,
   });
-  if (toplamIndirilecekAlis > 0) {
+  if (alisKdvIndirilebilir > 0) {
     muhasebeKaydi.push({
       hesap: "191",
       hesapAdi: "İndirilecek KDV",
       borc: 0,
-      alacak: toplamIndirilecekAlis,
+      alacak: alisKdvIndirilebilir,
     });
   }
   if (devredenOnceki > 0) {
@@ -164,8 +197,8 @@ export function hesaplaKdvBeyanname(input: KdvBeyannameInput): KdvBeyannameResul
   }
   if (tevkifat > 0) {
     muhasebeKaydi.push({
-      hesap: "360",
-      hesapAdi: "Tevkifat yoluyla ödenen KDV",
+      hesap: "193",
+      hesapAdi: "Peşin Ödenen Vergi (Tevkifat Mahsubu)",
       borc: 0,
       alacak: tevkifat,
     });
@@ -191,6 +224,9 @@ export function hesaplaKdvBeyanname(input: KdvBeyannameInput): KdvBeyannameResul
     toplamHesaplanan,
     indirilecekSatirlar,
     toplamIndirilecekAlis,
+    istisnaOrani,
+    alisKdvIndirilemez,
+    alisKdvIndirilebilir,
     toplamIndirilecek,
     tevkifat,
     odenecek,
@@ -206,6 +242,7 @@ export const EMPTY_KDV_INPUT: KdvBeyannameInput = {
   satis10: 0,
   satis20: 0,
   istisnaSatis: 0,
+  istisnaTipi: "tam",
   alis1: 0,
   alis10: 0,
   alis20: 0,

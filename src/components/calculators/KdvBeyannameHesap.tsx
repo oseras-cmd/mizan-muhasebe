@@ -105,6 +105,7 @@ export function KdvBeyannameHesap() {
         ["%10 KDV'li Satış Matrahı", input.satis10],
         ["%20 KDV'li Satış Matrahı", input.satis20],
         ["KDV'den İstisna Satışlar", input.istisnaSatis],
+        ["İstisna Tipi", input.istisnaTipi === "kismi" ? "Kısmi İstisna (m.17)" : "Tam İstisna"],
         ["%1 KDV'li Alış Matrahı", input.alis1],
         ["%10 KDV'li Alış Matrahı", input.alis10],
         ["%20 KDV'li Alış Matrahı", input.alis20],
@@ -245,7 +246,22 @@ export function KdvBeyannameHesap() {
                 inputMode="decimal"
                 className="text-right tabular-nums"
               />
-              <p className="text-[11px] text-muted-foreground">Bilgi amaçlı — KDV hesaplanmaz</p>
+              <p className="text-[11px] text-muted-foreground">
+                {input.istisnaTipi === "kismi"
+                  ? "Kısmi istisnada, istisna satış oranına düşen alış KDV'si indirilemez."
+                  : "Tam istisnada satışın KDV'si hesaplanmaz; alış KDV'si indirilebilir."}
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label className="text-xs font-medium text-muted-foreground">İstisna Tipi</Label>
+              <select
+                value={input.istisnaTipi}
+                onChange={(e) => set({ istisnaTipi: e.target.value === "kismi" ? "kismi" : "tam" })}
+                className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring"
+              >
+                <option value="tam">Tam İstisna (İhracat, m.11/14/15)</option>
+                <option value="kismi">Kısmi İstisna (m.17)</option>
+              </select>
             </div>
           </div>
         </section>
