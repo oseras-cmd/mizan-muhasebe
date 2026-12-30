@@ -22,10 +22,18 @@ export const MESAI_ZAM_ORANI = 1.5;
 /** Damga vergisi binde 7,59 */
 export const DAMGA_ORAN = 0.00759;
 
+/** SGK türü: normal çalışan veya emekli (SGDP) */
+export type SgkTur = "normal" | "emekli";
+
+/** İşçi SGK payı (normal ve emekli/SGDP'de aynı) */
+export const ISCI_SGK_ORAN = 0.14;
+/** İşçi işsizlik payı — yalnızca normal çalışanda kesilir */
+export const ISCI_ISSIZLIK_ORAN = 0.01;
+
 export interface MaasListeSatir {
   id: string;
-  /** SGK sütunu etiketi (ör. "NORMAL") */
-  sgk: string;
+  /** SGK türü: normal çalışan veya emekli (SGDP) */
+  sgkTuru: SgkTur;
   tcNo: string;
   adSoyad: string;
   /** Aylık brüt ücret (30 gün için) */
@@ -82,8 +90,10 @@ export function hesaplaMaasListeSatir(
   const toplamBrut = hakEdilenBrut + mesaiBrut;
 
   const sgkMatrah = Math.min(toplamBrut, SGK_TAVAN_AYLIK);
-  const sskIsci = sgkMatrah * 0.14;
-  const issizlikIsci = sgkMatrah * 0.01;
+  const emekli = s.sgkTuru === "emekli";
+  // Emekli (SGDP): işçi SGK payı %14, işsizlik primi kesilmez.
+  const sskIsci = sgkMatrah * ISCI_SGK_ORAN;
+  const issizlikIsci = emekli ? 0 : sgkMatrah * ISCI_ISSIZLIK_ORAN;
 
   const bes = Math.max(0, s.bes);
   const gvMatrahi = Math.max(0, toplamBrut - sskIsci - issizlikIsci - bes);
@@ -126,4 +136,33 @@ export function hesaplaMaasListeSatir(
     net,
     netOdenecek,
   };
+}
+
+/**
+ * Net ücretten brüt ücreti bulur (avans/icra öncesi net = SGK, GV, damga ve BES
+ * sonrası tutar). Eksik gün, mesai, BES, SGK türü ve ay aynen dikkate alınır.
+ * Brüt neti etkilemiyorsa (hiç hak edilen gün ve mesai yoksa) null döner.
+ */
+export function brutHesaplaNetten(
+  hedefNet: number,
+  s: MaasListeSatir,
+  ay: number = 1,
+): number | null {
+  if (!(hedefNet > 0)) return 0;
+  const gun = Math.max(0, Math.min(30, s.gun));
+  const hakEdilenGun = Math.max(0, gun - Math.max(0, s.eksikGun));
+  if (hakEdilenGun === 0 && Math.max(0, s.mesaiSaat) === 0) return null;
+
+  const netIcin = (brut: number) => hesaplaMaasListeSatir({ ...s, brut }, ay).net;
+  let lo = 0;
+  let hi = Math.max(10_000, hedefNet * 4);
+  // Üst sınırı net hedefi aşana kadar büyüt.
+  for (let i = 0; i < 60 && netIcin(hi) < hedefNet; i++) hi *= 2;
+  if (netIcin(hi) < hedefNet) return null;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    if (netIcin(mid) < hedefNet) lo = mid;
+    else hi = mid;
+  }
+  return Number(((lo + hi) / 2).toFixed(2));
 }

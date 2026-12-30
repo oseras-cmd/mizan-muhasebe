@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  brutHesaplaNetten,
   hesaplaMaasListeSatir,
   type MaasListeSatir,
 } from "../src/components/calculators/engine/maasListe";
@@ -8,7 +9,7 @@ import { hesaplaMaas } from "../src/components/calculators/engine/maas";
 function satir(over: Partial<MaasListeSatir> = {}): MaasListeSatir {
   return {
     id: "p1",
-    sgk: "NORMAL",
+    sgkTuru: "normal",
     tcNo: "",
     adSoyad: "Test Personel",
     brut: 45_000,
@@ -94,5 +95,30 @@ describe("Maaş listesi (bordro) hesabı", () => {
       2,
     );
     expect(r.gv).toBeGreaterThan(0);
+  });
+
+  test("emekli (SGDP): işsizlik primi kesilmez, SGK işçi %14 kalır", () => {
+    const normal = hesaplaMaasListeSatir(satir(), 1);
+    const emekli = hesaplaMaasListeSatir(satir({ sgkTuru: "emekli" }), 1);
+    expect(emekli.sskIsci).toBeCloseTo(normal.sskIsci, 4);
+    expect(emekli.issizlikIsci).toBe(0);
+    // İşsizlik kesilmez; GV matrahı arttığı için gelir vergisi de artar.
+    expect(emekli.gvMatrahi).toBeCloseTo(normal.gvMatrahi + normal.issizlikIsci, 4);
+    expect(emekli.net).toBeCloseTo(
+      normal.net + normal.issizlikIsci - (emekli.gv - normal.gv),
+      4,
+    );
+  });
+
+  test("net ücretten brüt ücret geri hesaplanır (normal ve emekli)", () => {
+    for (const sgkTuru of ["normal", "emekli"] as const) {
+      for (const ay of [1, 6, 12]) {
+        const hedef = satir({ sgkTuru, brut: 55_000, eksikGun: 2, bes: 500, mesaiSaat: 4 });
+        const net = hesaplaMaasListeSatir(hedef, ay).net;
+        const brut = brutHesaplaNetten(net, { ...hedef, brut: 0 }, ay);
+        expect(brut).not.toBeNull();
+        expect(hesaplaMaasListeSatir({ ...hedef, brut: brut! }, ay).net).toBeCloseTo(net, 1);
+      }
+    }
   });
 });

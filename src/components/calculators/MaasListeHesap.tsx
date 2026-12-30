@@ -23,9 +23,11 @@ import {
 import { CalcActions } from "./engine/CalcActions";
 import type { ExcelSection } from "./engine/calcExport";
 import {
+  brutHesaplaNetten,
   hesaplaMaasListeSatir,
   type MaasListeSatir,
   type MaasListeSonuc,
+  type SgkTur,
 } from "./engine/maasListe";
 
 const AY_ADLARI = [
@@ -51,7 +53,7 @@ const yeniId = () => `ml${Date.now()}-${++idCounter}`;
 function yeniSatir(): MaasListeSatir {
   return {
     id: yeniId(),
-    sgk: "NORMAL",
+    sgkTuru: "normal",
     tcNo: "",
     adSoyad: "",
     brut: 0,
@@ -77,11 +79,22 @@ function kayitYukle(): Kayit {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Kayit>;
       if (Array.isArray(parsed.satirlar)) {
-        const satirlar = parsed.satirlar.map((s) => ({
-          ...yeniSatir(),
-          ...s,
-          id: s.id || yeniId(),
-        }));
+        const satirlar = parsed.satirlar.map((raw) => {
+          const eski = raw as Partial<MaasListeSatir> & { sgk?: string };
+          const { sgk: eskiSgk, ...kalan } = eski;
+          const eskiEmekli = typeof eskiSgk === "string" && /emekl/i.test(eskiSgk);
+          const sgkTuru: SgkTur =
+            eski.sgkTuru === "emekli" ||
+            (eski.sgkTuru !== "normal" && eskiEmekli)
+              ? "emekli"
+              : "normal";
+          return {
+            ...yeniSatir(),
+            ...kalan,
+            sgkTuru,
+            id: eski.id || yeniId(),
+          };
+        });
         return {
           ay:
             typeof parsed.ay === "number" && parsed.ay >= 1 && parsed.ay <= 12
@@ -114,7 +127,35 @@ function NumInput({
       value={formatNumberInput(value)}
       onChange={(e) => onChange(parseTurkishNumber(e.target.value) || 0)}
       placeholder="0"
-      className={`h-8 w-full min-w-20 text-right text-xs tabular-nums ${className ?? ""}`}
+      className={`h-8 w-full min-w-0 px-1.5 text-right text-xs tabular-nums ${className ?? ""}`}
+    />
+  );
+}
+
+/**
+ * Net ücret alanı: yazarken girilen metin korunur, değiştikçe brüt ücret
+ * netten brüte hesaplanır; odak bırakılınca hesaplanan net gösterilir.
+ */
+function NetInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  const [metin, setMetin] = useState<string | null>(null);
+  return (
+    <Input
+      type="text"
+      inputMode="decimal"
+      value={metin ?? formatNumberInput(Math.round(value * 100) / 100)}
+      onChange={(e) => {
+        setMetin(e.target.value);
+        onChange(parseTurkishNumber(e.target.value) || 0);
+      }}
+      onBlur={() => setMetin(null)}
+      placeholder="0"
+      className="h-8 w-full min-w-0 px-1.5 text-right text-xs tabular-nums"
     />
   );
 }
@@ -174,6 +215,7 @@ export function MaasListeHesap() {
         "T.C.No",
         "Adı Soyadı",
         "Brüt Ücret",
+        "Net Ücret",
         "Gün",
         "Mesai Saat",
         "Eksik Gün / İzin",
@@ -187,10 +229,11 @@ export function MaasListeHesap() {
         const r = sonuclar[i];
         return [
           i + 1,
-          s.sgk,
+          s.sgkTuru === "emekli" ? "EMEKLİ" : "NORMAL",
           s.tcNo,
           s.adSoyad,
           s.brut,
+          Number(r.net.toFixed(2)),
           s.gun,
           s.mesaiSaat,
           s.eksikGun,
@@ -241,7 +284,7 @@ export function MaasListeHesap() {
       notes: [
         "Eksik gün/izin: günlük brüt = aylık brüt ÷ 30; hak edilen brüt = aylık brüt × (gün − eksik gün) ÷ 30.",
         "Mesai: saatlik brüt = aylık brüt ÷ 225; fazla mesai = saat × saatlik brüt × 1,5.",
-        "SGK işçi %14 + işsizlik %1 (tavan 297.270 ₺/ay). Gelir vergisi 2026 ücret tarifesiyle kümülatif hesaplanır; asgari ücret istisnası uygulanır. Damga binde 7,59 (asgari ücret istisnalı).",
+        "SGK işçi %14 + işsizlik %1 (tavan 297.270 ₺/ay). Emekli (SGDP) personelde yalnızca SGK işçi %14 kesilir, işsizlik primi kesilmez. Gelir vergisi 2026 ücret tarifesiyle kümülatif hesaplanır; asgari ücret istisnası uygulanır. Damga binde 7,59 (asgari ücret istisnalı).",
         "BES işçi katkısı gelir vergisi matrahından indirilir (GVK m.89) ve netten kesilir. Avans ve icra kesintileri net ödenecek tutardan düşülür.",
         "Önceki ayların gelir vergisi matrahı aynı ücret varsayımıyla birikmiş kabul edilir.",
       ],
@@ -256,7 +299,7 @@ export function MaasListeHesap() {
       />
       <CalcCard
         title="Maaş Listesi"
-        subtitle="Personel bazında brüt ücret, eksik gün, mesai, avans, BES ve icra kesintileriyle net ödenecek maaş"
+        subtitle="Personel bazında brüt/net ücret, SGK türü (normal/emekli), eksik gün, mesai, avans, BES ve icra kesintileriyle net ödenecek maaş"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -310,31 +353,50 @@ export function MaasListeHesap() {
               </Select>
             </Field>
             <div className="rounded-lg border bg-muted/30 px-4 py-3 text-xs leading-5 text-muted-foreground sm:col-span-2">
-              Brüt ücret aylık (30 gün) tutardır. Gün varsayılan 30'dur; eksik gün / izin
-              girildiğinde hak edilen brüt gün oranında azalır. Mesai saati saatlik brütün
-              1,5 katıyla eklenir. SGK işçi payı %15 (SGK %14 + işsizlik %1), gelir vergisi
-              2026 tarifesiyle kümülatif hesaplanır.
+              Brüt ücret aylık (30 gün) tutardır. NET ÜCRET alanına değer girerseniz brüt
+              ücret otomatik hesaplanır. Gün varsayılan 30'dur; eksik gün / izin girildiğinde
+              hak edilen brüt gün oranında azalır. Mesai saati saatlik brütün 1,5 katıyla
+              eklenir. SGK türü NORMAL ise işçi payı %15 (SGK %14 + işsizlik %1), EMEKLİ ise
+              yalnızca %14 (SGDP) kesilir. Gelir vergisi 2026 tarifesiyle kümülatif hesaplanır.
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[1350px] text-xs">
+          <div className="rounded-lg border">
+            <table className="w-full table-fixed text-xs">
+              <colgroup>
+                <col className="w-[3%]" />
+                <col className="w-[7%]" />
+                <col className="w-[8%]" />
+                <col className="w-[11%]" />
+                <col className="w-[8%]" />
+                <col className="w-[8%]" />
+                <col className="w-[4.5%]" />
+                <col className="w-[5%]" />
+                <col className="w-[5.5%]" />
+                <col className="w-[7%]" />
+                <col className="w-[6.5%]" />
+                <col className="w-[6.5%]" />
+                <col className="w-[8.5%]" />
+                <col className="w-[8.5%]" />
+                <col className="w-[3%] print-hide" />
+              </colgroup>
               <thead>
                 <tr className="border-b bg-muted/50 text-left text-muted-foreground">
-                  <th className="w-10 px-2 py-2.5 text-center font-semibold">S.NO</th>
-                  <th className="min-w-24 px-2 py-2.5 font-semibold">SGK</th>
-                  <th className="min-w-32 px-2 py-2.5 font-semibold">T.C.NO</th>
-                  <th className="min-w-44 px-2 py-2.5 font-semibold">ADI SOYADI</th>
-                  <th className="min-w-28 px-2 py-2.5 text-right font-semibold">BRÜT ÜCRET</th>
-                  <th className="w-16 px-2 py-2.5 text-center font-semibold">GÜN</th>
-                  <th className="w-20 px-2 py-2.5 text-center font-semibold">MESAİ SAAT</th>
-                  <th className="w-24 px-2 py-2.5 text-center font-semibold">EKSİK GÜN / İZİN</th>
-                  <th className="min-w-24 px-2 py-2.5 text-right font-semibold">AVANS</th>
-                  <th className="min-w-24 px-2 py-2.5 text-right font-semibold">BES</th>
-                  <th className="min-w-24 px-2 py-2.5 text-right font-semibold">İCRA</th>
-                  <th className="min-w-28 px-2 py-2.5 text-right font-semibold">NET ÖDENECEK</th>
-                  <th className="min-w-40 px-2 py-2.5 font-semibold">AÇIKLAMA</th>
-                  <th className="w-10 px-2 py-2.5 print-hide" />
+                  <th className="px-1.5 py-2.5 text-center font-semibold">S.NO</th>
+                  <th className="px-1.5 py-2.5 font-semibold">SGK</th>
+                  <th className="px-1.5 py-2.5 font-semibold">T.C.NO</th>
+                  <th className="px-1.5 py-2.5 font-semibold">ADI SOYADI</th>
+                  <th className="px-1.5 py-2.5 text-right font-semibold">BRÜT ÜCRET</th>
+                  <th className="px-1.5 py-2.5 text-right font-semibold">NET ÜCRET</th>
+                  <th className="px-1.5 py-2.5 text-center font-semibold">GÜN</th>
+                  <th className="px-1.5 py-2.5 text-center font-semibold">MESAİ SAAT</th>
+                  <th className="px-1.5 py-2.5 text-center font-semibold">EKSİK GÜN / İZİN</th>
+                  <th className="px-1.5 py-2.5 text-right font-semibold">AVANS</th>
+                  <th className="px-1.5 py-2.5 text-right font-semibold">BES</th>
+                  <th className="px-1.5 py-2.5 text-right font-semibold">İCRA</th>
+                  <th className="px-1.5 py-2.5 text-right font-semibold">NET ÖDENECEK</th>
+                  <th className="px-1.5 py-2.5 font-semibold">AÇIKLAMA</th>
+                  <th className="px-1.5 py-2.5 print-hide" />
                 </tr>
               </thead>
               <tbody>
@@ -342,13 +404,22 @@ export function MaasListeHesap() {
                   const r = sonuclar[i];
                   return (
                     <tr key={s.id} className="border-b border-border/50 align-middle">
-                      <td className="px-2 py-2 text-center font-medium">{i + 1}</td>
-                      <td className="px-2 py-2">
-                        <Input
-                          value={s.sgk}
-                          onChange={(e) => guncelle(s.id, { sgk: e.target.value })}
-                          className="h-8 w-full min-w-20 text-xs"
-                        />
+                      <td className="px-1.5 py-2 text-center font-medium">{i + 1}</td>
+                      <td className="px-1.5 py-2">
+                        <Select
+                          value={s.sgkTuru}
+                          onValueChange={(v) =>
+                            guncelle(s.id, { sgkTuru: v === "emekli" ? "emekli" : "normal" })
+                          }
+                        >
+                          <SelectTrigger className="h-8 w-full min-w-0 px-1.5 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="normal">NORMAL</SelectItem>
+                            <SelectItem value="emekli">EMEKLİ</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </td>
                       <td className="px-2 py-2">
                         <Input
@@ -366,13 +437,22 @@ export function MaasListeHesap() {
                           className="h-8 w-full text-xs"
                         />
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-1.5 py-2">
                         <NumInput
                           value={s.brut}
                           onChange={(v) => guncelle(s.id, { brut: v })}
                         />
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-1.5 py-2">
+                        <NetInput
+                          value={r.net}
+                          onChange={(net) => {
+                            const brut = brutHesaplaNetten(net, s, ay);
+                            if (brut !== null) guncelle(s.id, { brut });
+                          }}
+                        />
+                      </td>
+                      <td className="px-1.5 py-2">
                         <NumInput
                           value={s.gun}
                           onChange={(v) => guncelle(s.id, { gun: Math.min(30, Math.max(0, v)) })}
@@ -481,21 +561,27 @@ export function MaasListeHesap() {
               title="Kişi Bazlı Kesinti Dökümü"
               subtitle="Her personelin hak edilen brütü, vergi ve kesintileri"
             >
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[1100px] text-xs">
+              <div>
+                <table className="w-full table-fixed text-xs">
+                  <colgroup>
+                    <col className="w-[16%]" />
+                    {Array.from({ length: 11 }).map((_, i) => (
+                      <col key={i} />
+                    ))}
+                  </colgroup>
                   <thead>
                     <tr className="border-b text-left text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium">Adı Soyadı</th>
-                      <th className="py-2 pr-3 text-right font-medium">Hak Edilen Gün</th>
-                      <th className="py-2 pr-3 text-right font-medium">Hak Edilen Brüt</th>
-                      <th className="py-2 pr-3 text-right font-medium">Mesai</th>
-                      <th className="py-2 pr-3 text-right font-medium">SGK İşçi</th>
-                      <th className="py-2 pr-3 text-right font-medium">İşsizlik</th>
-                      <th className="py-2 pr-3 text-right font-medium">Gelir V.</th>
-                      <th className="py-2 pr-3 text-right font-medium">Damga V.</th>
-                      <th className="py-2 pr-3 text-right font-medium">BES</th>
-                      <th className="py-2 pr-3 text-right font-medium">Avans</th>
-                      <th className="py-2 pr-3 text-right font-medium">İcra</th>
+                      <th className="py-2 pr-2 font-medium">Adı Soyadı</th>
+                      <th className="py-2 pr-2 text-right font-medium">Hak Edilen Gün</th>
+                      <th className="py-2 pr-2 text-right font-medium">Hak Edilen Brüt</th>
+                      <th className="py-2 pr-2 text-right font-medium">Mesai</th>
+                      <th className="py-2 pr-2 text-right font-medium">SGK İşçi</th>
+                      <th className="py-2 pr-2 text-right font-medium">İşsizlik</th>
+                      <th className="py-2 pr-2 text-right font-medium">Gelir V.</th>
+                      <th className="py-2 pr-2 text-right font-medium">Damga V.</th>
+                      <th className="py-2 pr-2 text-right font-medium">BES</th>
+                      <th className="py-2 pr-2 text-right font-medium">Avans</th>
+                      <th className="py-2 pr-2 text-right font-medium">İcra</th>
                       <th className="py-2 text-right font-medium">Net Ödenecek</th>
                     </tr>
                   </thead>
@@ -550,7 +636,9 @@ export function MaasListeHesap() {
           <InfoNote>
             Eksik gün / izin ücretsiz izin sayılır: hak edilen brüt = aylık brüt × (gün − eksik
             gün) ÷ 30. Fazla mesai = saat × (aylık brüt ÷ 225) × 1,5. SGK işçi payı %14 +
-            işsizlik %1 (tavan 297.270 ₺/ay); gelir vergisi 2026 ücret tarifesiyle kümülatif
+            işsizlik %1 (tavan 297.270 ₺/ay); emekli (SGDP) personelde işsizlik primi kesilmez,
+            yalnızca SGK işçi payı %14 uygulanır. NET ÜCRET alanına girilen tutara göre brüt
+            ücret netten brüte hesaplanır. Gelir vergisi 2026 ücret tarifesiyle kümülatif
             hesaplanır, asgari ücret istisnası uygulanır; damga vergisi binde 7,59'dur (asgari
             ücrete isabet eden kısım istisna). BES işçi katkısı gelir vergisi matrahından
             indirilir (GVK m.89) ve netten kesilir. Avans ve icra tutarları net ödenecek
