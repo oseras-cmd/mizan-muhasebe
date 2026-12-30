@@ -8,6 +8,7 @@ import { TevkifatHesap } from "@/components/calculators/TevkifatHesap";
 import { StopajHesap } from "@/components/calculators/StopajHesap";
 import { GelirVergisiDilimHesap } from "@/components/calculators/GelirVergisiDilimHesap";
 import { MaasHesap } from "@/components/calculators/MaasHesap";
+import { MaasListeHesap } from "@/components/calculators/MaasListeHesap";
 import { MaliyetHesap } from "@/components/calculators/MaliyetHesap";
 import { TiftikMaliyet } from "@/components/calculators/TiftikMaliyet";
 import { MesaiHesap } from "@/components/calculators/MesaiHesap";
@@ -43,6 +44,7 @@ import {
   CalendarClock,
   CalendarRange,
   Car,
+  ClipboardList,
   Clock,
   Coins,
   Equal,
@@ -82,6 +84,7 @@ const TABS = [
   { id: "stopaj", label: "Stopaj", icon: Building2 },
   { id: "gvDilim", label: "GV Dilim", icon: TrendingUp },
   { id: "maas", label: "Maaş Hesap", icon: HandCoins },
+  { id: "maasliste", label: "Maaş Listesi", icon: ClipboardList },
   { id: "damga", label: "Damga Vergisi", icon: Stamp },
   { id: "giderpusulasi", label: "Gider Pusulası", icon: FileDigit },
   { id: "finansman", label: "Finansman Kısıtlama", icon: Equal },
@@ -128,7 +131,7 @@ const TAB_GROUPS: { label: string; ids: TabId[] }[] = [
   { label: "Kur & Döviz", ids: ["kur", "kurfarki", "ibkb"] },
   { label: "KDV & Belgeler", ids: ["kdv", "kdvbeyanname", "tevkifat", "smm", "giderpusulasi"] },
   { label: "Vergi Hesapları", ids: ["stopaj", "gvDilim", "damga", "finansman", "binek"] },
-  { label: "Bordro & Personel", ids: ["maas", "mesai", "kidem", "giriscikis", "harcirah"] },
+  { label: "Bordro & Personel", ids: ["maas", "maasliste", "mesai", "kidem", "giriscikis", "harcirah"] },
   { label: "Maliyet & Varlıklar", ids: ["maliyet", "tiftik", "masraf", "police", "amortisman", "reeskont", "adat", "enflasyon"] },
   { label: "Analiz & Takip", ids: ["mizan", "edefter", "mukellef", "takvim"] },
 ];
@@ -317,6 +320,7 @@ export default function Hesaplayicilar() {
           {active === "stopaj" && <StopajHesap />}
           {active === "gvDilim" && <GelirVergisiDilimHesap />}
           {active === "maas" && <MaasHesap />}
+          {active === "maasliste" && <MaasListeHesap />}
           {active === "damga" && <DamgaVergisiHesap />}
           {active === "giderpusulasi" && <GiderPusulasiHesap />}
           {active === "finansman" && <FinansmanKisitlamaHesap />}
